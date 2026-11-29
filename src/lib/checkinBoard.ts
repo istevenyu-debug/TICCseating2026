@@ -144,6 +144,14 @@ function group(src: Src[], cfg: BoxCfg) {
   });
 }
 
+/** 應驗人數（給銷售總表對照，和看板同一套算法）：我們的票、年代、合計 */
+export async function expectedTotals(db: Db) {
+  const { src } = await sources(db);
+  const era = src.filter((s) => s.key === 'era').reduce((a, s) => a + s.total, 0);
+  const total = src.reduce((a, s) => a + s.total, 0);
+  return { ours: total - era, era, total };
+}
+
 /** 看板資料（公開連結用：只有數字） */
 export async function boardData(db: Db) {
   const { ev, src, ck, eraAt } = await sources(db);

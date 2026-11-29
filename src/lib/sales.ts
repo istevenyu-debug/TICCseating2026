@@ -12,6 +12,7 @@ import { loadCombos } from './booking';
 import { stock2MDetail } from './cardLink';
 import { blankName } from './vipCard';
 import { isGearUsage } from './gear';
+import { expectedTotals } from './checkinBoard';
 
 const CAPS_KEY = 'sales.caps';
 /** TICC 大會堂座位示意圖（109/11/13）各區總席數；後台可改（sales.caps 同名鍵優先） */
@@ -292,7 +293,10 @@ export async function salesOverview(db: Db, now = new Date()) {
   const known = hall.filter((h) => h.total !== null);
   const hallSum = { total: known.reduce((a, h) => a + (h.total ?? 0), 0), sold: hall.reduce((a, h) => a + h.sold, 0), left: known.reduce((a, h) => a + (h.left ?? 0), 0) };
 
-  return { now: now.toISOString(), twoM: { ...twoM, plans, vipSeats }, era, silver, daily, caps, hall, hallSum,
+  /* 應入場（＝驗票看板「應驗」，同一個函式算）；和已售差在哪裡 */
+  const expected = { ...(await expectedTotals(db)), gear: cnt(m2, 'gear') + cnt(sideSeats, 'gear'), noname: cnt(m2, 'noname') + cnt(sideSeats, 'noname') };
+
+  return { now: now.toISOString(), expected, twoM: { ...twoM, plans, vipSeats }, era, silver, daily, caps, hall, hallSum,
     seatmaps: maps.slice(0, 10).map((m, i) => ({ ...m, thumb: i === 0 ? m.thumb : undefined })),
     hiddenPlans: (await loadCombos(db, ev.id)).filter((c) => hidePlans.includes(c.id)).map((c) => ({ id: c.id, name: c.name })) };
 }

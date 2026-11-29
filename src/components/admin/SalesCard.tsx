@@ -58,6 +58,12 @@ export function SalesCard({ s, act, admin, busy }: { s: SalesOverview | null; ac
         </tbody>
       </table></div>
 
+      <div className="note" style={{ marginTop: 8, maxWidth: 520 }}>
+        <b>應入場（＝驗票看板「應驗」）：{n(s.expected.total)}</b>
+        <div className="small">我們的票 {n(s.expected.ours)}・年代 {n(s.expected.era)}</div>
+        <div className="small muted">和上面「已售」不同的地方：器材位算已售、不用入場（{n(s.expected.gear)} 席）；VIP／公益沒填名算未售、但有票要入場（{n(s.expected.noname)} 席）；年代照售出名單張數（4F／5F 上面若用座位圖截圖會不同）。</div>
+      </div>
+
       {admin && <SeatmapUpload s={s} act={act} busy={busy} />}
 
       {admin && (edit

@@ -98,5 +98,9 @@ describe('全場銷售總覽（依 TICC 座位圖）', () => {
     const sd = s.hall.find((h) => h.key === '3F側')!;
     expect([sd.total, sd.sold, sd.left]).toEqual([214, 1, 213]); // 只有器材算；志工席沒名字＝未售
     expect(sd.note).toContain('志工席位置 1 席（志工已填名 0）');
+    // 應入場＝驗票看板應驗：VIP 1＋公益 2（未填名也要入場）＋一般買方 2，器材不算
+    const { boardData } = await import('@/lib/checkinBoard');
+    expect(s.expected.total).toBe((await boardData(db)).total);
+    expect([s.expected.ours, s.expected.gear, s.expected.noname]).toEqual([5, 2, 2]);
   });
 });
