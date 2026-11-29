@@ -10,6 +10,8 @@ import { BookingError } from './booking';
 import { eraSales } from './joinQueue';
 import { loadCombos } from './booking';
 import { stock2MDetail } from './cardLink';
+import { blankName } from './vipCard';
+import { isGearUsage } from './gear';
 
 const CAPS_KEY = 'sales.caps';
 /** TICC 大會堂座位示意圖（109/11/13）各區總席數；後台可改（sales.caps 同名鍵優先） */
@@ -110,6 +112,46 @@ export async function undoSeatmap(db: Db, actor: string) {
   return { ok: true };
 }
 
+/**
+ * 2M、3F 兩側「已售」怎麼算（使用者 2026-11-29）：
+ * - 座位用途是器材（攝影／器材／設備、不開放）→ 算已售（小字註明）。
+ * - 一般買方賣出的票（持票人同名加 01、02…）算已售（11/29 10:42）。
+ * - 其他座位要有姓名才算已售：VIP、公益、3F 粉紅贈席、志工席；
+ *   沒名字（空白、待定、保留…）＝未售。保留席空著也是未售。
+ * 姓名：有訂單看訂單座位的持票人；3F 揪團贈席看入座者（預設負責人）。
+ */
+export type SeatClass = 'sold' | 'pending' | 'gear' | 'noname' | 'unsold';
+export async function classifySeats(db: Db, eventId: number, floor: '2M' | '3F') {
+  const rows = await db.select({
+    id: t.eventSeat.seatId, status: t.eventSeat.status, orderId: t.eventSeat.orderId, seatType: t.venueSeat.seatType, block: t.venueSeat.block,
+    code: t.seatUsage.code, uname: t.seatUsage.name, holder: t.orderSeat.holderName, vip: t.orders.vip,
+  }).from(t.eventSeat)
+    .innerJoin(t.venueSeat, eq(t.venueSeat.id, t.eventSeat.seatId))
+    .innerJoin(t.seatUsage, eq(t.seatUsage.id, t.eventSeat.usageId))
+    .leftJoin(t.orderSeat, and(eq(t.orderSeat.orderId, t.eventSeat.orderId), eq(t.orderSeat.seatId, t.eventSeat.seatId)))
+    .leftJoin(t.orders, eq(t.orders.id, t.eventSeat.orderId))
+    .where(and(eq(t.eventSeat.eventId, eventId), eq(t.venueSeat.floor, floor)));
+  // 3F 揪團贈席（沒有訂單）：入座者姓名，沒有取票資料時＝負責人
+  const gift = new Map<string, string>();
+  if (floor === '3F') {
+    const g = await db.select({ seatId: t.joinSlot.seatId, name: t.joinGift.name, head: t.joinReg.headName }).from(t.joinSlot)
+      .innerJoin(t.joinReg, eq(t.joinReg.id, t.joinSlot.regId)).leftJoin(t.joinGift, eq(t.joinGift.slotId, t.joinSlot.id))
+      .where(and(eq(t.joinSlot.eventId, eventId), eq(t.joinSlot.status, 'done')));
+    for (const x of g) if (x.seatId) gift.set(x.seatId, x.name ?? x.head ?? '');
+  }
+  return rows.map((r) => {
+    let cls: SeatClass;
+    if (isGearUsage({ code: r.code, name: r.uname })) cls = 'gear';
+    else if (r.status === 'sold' || r.status === 'pending') {
+      // 一般買方（付費訂單）：賣出就算，持票人「王小明01、02…」或還沒填都算已售；VIP／公益要有姓名
+      const paid = !!r.orderId && !r.vip;
+      const name = r.orderId ? r.holder : gift.get(r.id);
+      cls = !paid && blankName(name) ? 'noname' : r.status === 'sold' ? 'sold' : 'pending';
+    } else cls = 'unsold';
+    return { ...r, cls };
+  });
+}
+
 export async function salesOverview(db: Db, now = new Date()) {
   const [ev] = await db.select().from(t.event).orderBy(t.event.id).limit(1);
   if (!ev) return null;
@@ -195,15 +237,20 @@ export async function salesOverview(db: Db, now = new Date()) {
       vip: Math.max(0, (stV.left[c.id] ?? 0) - left), left, limit: c.limitSets || null };
   });
 
-  /* 全場（依 TICC 大會堂座位示意圖 109/11/13）：2M、3F 中間（年代）、3F 兩側（我們）、4F、5F、包廂 */
-  const side = await db.select({ status: t.eventSeat.status, code: t.seatUsage.code, block: t.venueSeat.block }).from(t.eventSeat)
-    .innerJoin(t.venueSeat, eq(t.venueSeat.id, t.eventSeat.seatId)).innerJoin(t.seatUsage, eq(t.seatUsage.id, t.eventSeat.usageId))
-    .where(and(eq(t.eventSeat.eventId, ev.id), eq(t.venueSeat.floor, '3F')));
-  const sideSeats = side.filter((x) => x.block === 'L2' || x.block === 'R2'); // 兩側斜區 214 席（座位圖固定，不看塗色）
-  const giftPicked = sideSeats.filter((x) => x.code === 'join-gift' && x.status !== 'free').length;
-  const giftFree = sideSeats.filter((x) => x.code === 'join-gift' && x.status === 'free').length;
-  const vol = sideSeats.filter((x) => x.code === 'join-vol').length;
-  const other = sideSeats.length - giftPicked - giftFree - vol;
+  /* 全場（依 TICC 大會堂座位示意圖 109/11/13）：2M、3F 中間（年代）、3F 兩側（我們）、4F、5F、包廂
+     2M、3F 兩側：有姓名才算已售；器材位算已售；其他（沒名字、保留空位、志工席沒名字）＝未售 */
+  const cnt = (xs: { cls: SeatClass }[], c: SeatClass) => xs.filter((x) => x.cls === c).length;
+  const m2 = (await classifySeats(db, ev.id, '2M')).filter((s) => s.seatType !== 'vip' || ev.vipInstalled);
+  const m2Vip = m2.filter((x) => x.vip && x.cls === 'sold').length, m2VipBlank = m2.filter((x) => x.vip && x.cls === 'noname').length;
+  const sideSeats = (await classifySeats(db, ev.id, '3F')).filter((x) => x.block === 'L2' || x.block === 'R2'); // 兩側斜區 214 席
+  const sideGift = sideSeats.filter((x) => x.code === 'join-gift' && x.cls === 'sold').length;
+  const sideVol = sideSeats.filter((x) => x.code === 'join-vol');
+  const named = (xs: { cls: SeatClass }[]) => cnt(xs, 'sold') + cnt(xs, 'gear');
+  const notes = (xs: { cls: SeatClass }[], extra: string[] = []) => [
+    cnt(xs, 'pending') ? `待確認 ${cnt(xs, 'pending')}` : '', ...extra,
+    cnt(xs, 'gear') ? `器材 ${cnt(xs, 'gear')}（算已售）` : '',
+    cnt(xs, 'noname') ? `已排位未填名 ${cnt(xs, 'noname')}（算未售）` : '',
+  ].filter(Boolean).join('・');
   const byKey = new Map<string, { sold: number; refunded: number; prices: Map<number, number> }>();
   for (const x of tkAll) {
     const k = hallKey(x.floor, x.row);
@@ -229,10 +276,11 @@ export async function salesOverview(db: Db, now = new Date()) {
     return { ...row, total: f.total, sold: f.sold, left: Math.max(0, f.total - f.sold), note: `座位圖 ${when}` };
   };
   const hall = [
-    { key: '2M', label: '2M（1–12 排）', by: '本系統', total: twoM.total, sold: twoM.sold, left: twoM.free, refunded: 0, prices: [] as { price: number; n: number }[], note: [twoM.pending ? `待確認 ${twoM.pending}` : '', vipSeats ? `其中招待 ${vipSeats}` : '', twoM.reserved ? `保留 ${twoM.reserved}` : ''].filter(Boolean).join('・') },
+    { key: '2M', label: '2M（1–12 排）', by: '本系統', total: m2.length, sold: named(m2), left: m2.length - named(m2) - cnt(m2, 'pending'), refunded: 0, prices: [] as { price: number; n: number }[],
+      note: notes(m2, [m2Vip ? `VIP／公益已填名 ${m2Vip}` : '', m2VipBlank ? `VIP／公益未填名 ${m2VipBlank}` : '']) },
     { ...mid, note: '' },
-    { key: '3F側', label: '3F 兩側（左2／右2）', by: '我們', total: sideSeats.length, sold: sideSeats.length - giftFree, left: giftFree, refunded: 0, prices: [] as { price: number; n: number }[],
-      note: `贈席已劃 ${giftPicked}・志工 ${vol}${other ? `・招待／保留 ${other}` : ''}` },
+    { key: '3F側', label: '3F 兩側（左2／右2）', by: '我們', total: sideSeats.length, sold: named(sideSeats), left: sideSeats.length - named(sideSeats) - cnt(sideSeats, 'pending'), refunded: 0, prices: [] as { price: number; n: number }[],
+      note: notes(sideSeats, [sideGift ? `贈席已填名 ${sideGift}` : '', sideVol.length ? `志工席 ${sideVol.length}（有名字 ${cnt(sideVol, 'sold')}）` : '']) },
     mapRow(eraRow('4F', '4F（28–41 排）')),
     mapRow(eraRow('5F', '5F（42–55 排）')),
     ...(byKey.has('包廂') ? [{ ...eraRow('包廂', '包廂（B1–B35）'), note: '' }] : []), // 包廂不賣：名單裡有包廂票才顯示

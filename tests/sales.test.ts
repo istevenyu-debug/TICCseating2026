@@ -66,4 +66,37 @@ describe('全場銷售總覽（依 TICC 座位圖）', () => {
     expect(p.left).toBe(before.left - 1);
     expect(after.twoM.vipSeats).toBe(3);
   });
+  it('2M、3F 兩側：有姓名才算已售；器材位算已售；沒名字、保留空位、志工席都算未售（11/29）', async () => {
+    const db = await createPgliteDb();
+    await seedVenue(db);
+    const ev = await createEvent(db, { name: '萬變中', showAt: new Date('2026-12-09T19:30:00+08:00'), vipInstalled: false, holdMinutes: 60 });
+    await ensureFloor3(db);
+    await presetFloor3(db, '網管', 'side');
+    const free2M = (await db.select({ id: t.eventSeat.seatId }).from(t.eventSeat).innerJoin(t.venueSeat, eq(t.venueSeat.id, t.eventSeat.seatId))
+      .where(and(eq(t.eventSeat.eventId, ev.id), eq(t.venueSeat.floor, '2M'), eq(t.eventSeat.status, 'free'), eq(t.venueSeat.seatType, 'normal')))).map((x) => x.id);
+    const base = (await salesOverview(db))!.hall.find((h) => h.key === '2M')!;
+    expect(base.sold).toBe(0);
+    // 有名字 1 席、沒名字（待定）2 席
+    await createVip(db, 'admin', { name: '王大明', phone: '0912345678', email: 'a@example.com', seatIds: free2M.slice(0, 1), mode: 'none' as never, cat: 'VIP' });
+    await createVip(db, 'admin', { name: '某單位', phone: '0912345678', email: 'b@example.com', seatIds: free2M.slice(1, 3), mode: 'none' as never, cat: '公益', holders: ['待定', '-'] });
+    // 器材位：一席改成「保留：攝影」
+    const [photo] = await db.insert(t.seatUsage).values({ eventId: ev.id, code: 'hold-photo', name: '保留：攝影', sellable: false }).returning();
+    await db.update(t.eventSeat).set({ usageId: photo.id }).where(and(eq(t.eventSeat.eventId, ev.id), eq(t.eventSeat.seatId, free2M[5])));
+    // 3F 兩側：一席志工、一席器材
+    const side = (await db.select({ id: t.venueSeat.id, block: t.venueSeat.block }).from(t.venueSeat).where(eq(t.venueSeat.floor, '3F'))).filter((x) => ['L2', 'R2'].includes(x.block));
+    const [vol] = await db.select().from(t.seatUsage).where(and(eq(t.seatUsage.eventId, ev.id), eq(t.seatUsage.code, 'join-vol')));
+    await db.update(t.eventSeat).set({ usageId: vol.id }).where(and(eq(t.eventSeat.eventId, ev.id), eq(t.eventSeat.seatId, side[0].id)));
+    await db.update(t.eventSeat).set({ usageId: photo.id }).where(and(eq(t.eventSeat.eventId, ev.id), eq(t.eventSeat.seatId, side[1].id)));
+    // 一般買方：把 VIP 訂單改成付費訂單的樣子，持票人「王小明02」、空白都算已售
+    const pv = await createVip(db, 'admin', { name: '王小明', phone: '0912345678', email: 'c@example.com', seatIds: free2M.slice(6, 8), mode: 'none' as never, holders: ['王小明02', '-'] });
+    await db.update(t.orders).set({ vip: false }).where(eq(t.orders.id, pv.orderId));
+    const s = (await salesOverview(db))!;
+    const m = s.hall.find((h) => h.key === '2M')!;
+    expect([m.sold, m.left]).toEqual([4, m.total - 4]); // 王大明＋器材＋一般買方 2 席
+    expect(m.note).toContain('器材 1（算已售）');
+    expect(m.note).toContain('已排位未填名 2（算未售）');
+    const sd = s.hall.find((h) => h.key === '3F側')!;
+    expect([sd.total, sd.sold, sd.left]).toEqual([214, 1, 213]); // 只有器材算；志工席沒名字＝未售
+    expect(sd.note).toContain('志工席 1');
+  });
 });
