@@ -90,6 +90,12 @@ describe('公益票卡連結', () => {
     const m = await vipCardSeatMap(db, ch, ct, at(1));
     expect(m.free).toBe(214 - 1); // 兩側全部（含 4 席保留：公益）扣掉已有人的 1 席
     await vipCardBook(db, ch, ct, { seats: [{ seatId: side[0], name: '丁 理事' }] }, at(2));
+    // 已有人的底色：公益＝淺綠（-3）；揪團贈席劃走（沒有訂單的 sold）＝粉紅（-2）
+    await db.update(t.eventSeat).set({ status: 'sold' }).where(eq(t.eventSeat.seatId, side[3]));
+    const m2 = await vipCardSeatMap(db, ch, ct, at(2));
+    const look = (id: string) => { const s = m2.seats.find((x) => x.id === id)!; return [s.status, s.zoneId]; };
+    expect([look(side[0]), look(side[1]), look(side[3])]).toEqual([['blocked', -3], ['blocked', -3], ['blocked', -2]]);
+    expect(m2.zones.filter((z) => z.id < 0).map((z) => z.name)).toEqual(['揪團贈席（已有人）', '公益（已有人）']);
     expect(await msg(vipCardBook(db, ch, ct, { seats: [{ seatId: side[1], name: '戊' }] }, at(3)))).toContain('不能選');
     const mid = (await db.select({ id: t.venueSeat.id }).from(t.venueSeat).where(and(eq(t.venueSeat.floor, '3F'), eq(t.venueSeat.block, 'C0'))).limit(1))[0].id;
     expect(await msg(vipCardBook(db, ch, ct, { seats: [{ seatId: mid, name: '己' }] }, at(3)))).toContain('不能選');

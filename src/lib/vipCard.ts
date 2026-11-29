@@ -388,7 +388,7 @@ export async function vipCardCancel(db: Db, code: string, token: VcAuth, v: { or
 async function selfSeats(db: Db, eventId: number, kind: VcKind) {
   const rows = await db.select({
     id: t.venueSeat.id, x: t.venueSeat.x, y: t.venueSeat.y, rowNo: t.venueSeat.rowNo, code: t.venueSeat.code, seatNo: t.venueSeat.seatNo, seatType: t.venueSeat.seatType, floor: t.venueSeat.floor,
-    zoneId: t.eventSeat.zoneId, status: t.eventSeat.status, sellable: t.seatUsage.sellable, usage: t.seatUsage.code, usageName: t.seatUsage.name, block: t.venueSeat.block,
+    zoneId: t.eventSeat.zoneId, status: t.eventSeat.status, sellable: t.seatUsage.sellable, usage: t.seatUsage.code, usageName: t.seatUsage.name, block: t.venueSeat.block, orderId: t.eventSeat.orderId,
   }).from(t.eventSeat).innerJoin(t.venueSeat, eq(t.venueSeat.id, t.eventSeat.seatId)).innerJoin(t.seatUsage, eq(t.seatUsage.id, t.eventSeat.usageId))
     .where(kind === 'vip' ? and(eq(t.eventSeat.eventId, eventId), eq(t.venueSeat.floor, '2M')) : eq(t.eventSeat.eventId, eventId));
   if (kind === 'vip') return rows;
@@ -396,6 +396,9 @@ async function selfSeats(db: Db, eventId: number, kind: VcKind) {
   return rows.filter((s) => floors.has(s.floor));
 }
 type SelfSeat = Awaited<ReturnType<typeof selfSeats>>[number];
+/** 座位圖上「已有人」的底色（假票種，只給圖例用） */
+const TAKEN_GIFT = { id: -2, name: '揪團贈席（已有人）', color: '#f8b9cf' };
+const TAKEN_CHARITY = { id: -3, name: '公益（已有人）', color: '#c6ecd3' };
 /**
  * 公益可以劃的座位池（11-29 使用者：比較單純）：「保留：公益」＋三樓兩側（左2、右2）用途是可售的座位。
  * 有人（有名字）的不能劃＝看 status；中間三區（年代）一定鎖住；器材位不行。
@@ -415,10 +418,24 @@ export async function vipCardSeatMap(db: Db, code: string, token: VcAuth, now = 
   const rows = (await selfSeats(db, ev.id, l.k)).filter((s) => inRange(l.k, s, ev.vipInstalled));
   const floors = [...new Set(rows.map((s) => s.floor))].sort() as ('2M' | '3F')[];
   const zones = floors.length ? await db.select().from(t.priceZone).where(and(eq(t.priceZone.eventId, ev.id), inArray(t.priceZone.floor, floors))) : [];
+  // 已有人的座位用底色分（11-29 使用者）：揪團贈席＝粉紅、公益＝淺綠，其他照舊灰色
+  const oids = [...new Set(rows.filter((s) => s.orderId && s.status !== 'free').map((s) => s.orderId!))];
+  const charityOrders = new Set<number>();
+  for (let i = 0; i < oids.length; i += 1000) {
+    for (const o of await db.select({ id: t.orders.id, vip: t.orders.vip, cat: t.orders.vipCat }).from(t.orders).where(inArray(t.orders.id, oids.slice(i, i + 1000)))) {
+      if (o.vip && o.cat !== 'VIP') charityOrders.add(o.id);
+    }
+  }
+  const takenZone = (s: SelfSeat) => (s.status !== 'sold' ? 0 : !s.orderId && s.floor === '3F' ? TAKEN_GIFT.id : s.orderId && charityOrders.has(s.orderId) ? TAKEN_CHARITY.id : 0);
+  const taken = rows.map(takenZone);
   return {
     kind: l.k, vipInstalled: ev.vipInstalled, rows: VIP_SELF_ROWS, floors, free: rows.filter((s) => canTake(l.k, s)).length,
-    zones: zones.map((z) => ({ id: z.id, name: z.name, color: z.color, gift: z.price === 0 })),
-    seats: rows.map((s) => ({
+    zones: [...zones.map((z) => ({ id: z.id, name: z.name, color: z.color, gift: z.price === 0 })),
+      ...[TAKEN_GIFT, TAKEN_CHARITY].filter((z) => taken.includes(z.id)).map((z) => ({ ...z, gift: false }))],
+    seats: rows.map((s, i) => taken[i] ? ({
+      id: s.id, x: s.x, y: s.y, no: s.seatNo, type: s.seatType, code: s.code, label: seatLabel(s), bundle: null as string | null, floor: s.floor,
+      zoneId: taken[i], status: 'blocked' as ViewSeatStatus, // 有色但不能選
+    }) : ({
       id: s.id, x: s.x, y: s.y, no: s.seatNo, type: s.seatType, code: s.code, label: seatLabel(s), bundle: null as string | null, floor: s.floor,
       // 公益：不是保留席的空位不上色（看起來就是不能選）
       zoneId: l.k === 'charity' && s.status === 'free' && !canTake(l.k, s) ? -1 : s.zoneId,
