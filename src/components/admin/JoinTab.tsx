@@ -502,6 +502,9 @@ function ClearTest({ act, busy }: { act: Act; busy: boolean }) {
 
 /* ---------- 三樓座位 ---------- */
 const PAINT: Record<'gift' | 'era' | 'vol' | 'charity' | 'sale', [string, string]> = { gift: ['揪團贈席', '#f8b9cf'], era: ['年代售出', '#cfcfcf'], vol: ['志工席', '#c9b3f0'], charity: ['保留：公益', '#9fdcc0'], sale: ['恢復可售', '#e8f3fb'] };
+/** 已有人的座位顏色（依誰佔的）；VIP／公益沒填名用橘框 */
+const TAKEN: Record<string, string> = { VIP: '#f3d27a', 公益: '#9fdcc0', 招待: '#9fdcc0', 買方: '#bcd7f5' };
+const BLANK = /^[\s\-—_?？.。、]*$|^(待定|未定|待補|保留|空|無)$/; // 同 vipCard.ts blankName
 function Seats({ j, act }: { j: J; act: Act }) {
   const [brush, setBrush] = useState<'gift' | 'era' | 'vol' | 'charity' | 'sale'>('gift');
   const owner = useMemo(() => new Map(j.slots.filter((x) => x.seatId).map((x) => [x.seatId!, x])), [j.slots]);
@@ -512,8 +515,18 @@ function Seats({ j, act }: { j: J; act: Act }) {
     const o = owner.get(s.id);
     const k = kindOf(s);
     const e = eraSold.has(s.id);
-    return { kind: s.status === 'free' ? 'free' : (s.status as SeatLook['kind']), bg: e ? '#7b8394' : PAINT[k][1], ink: e ? '#fff' : '#18213a',
-      title: `${s.label}・${s.code}・${k === 'sale' ? '其他' : PAINT[k][0]}${e ? '・年代已售' : ''}${o ? `・第 ${o.no} 號 ${o.venue}` : s.status !== 'free' ? '・已劃走' : ''}` };
+    const base = `${s.label}・${s.code}・${k === 'sale' ? '其他' : PAINT[k][0]}${e ? '・年代已售' : ''}`;
+    if (s.status === 'free') return { kind: 'free', bg: e ? '#7b8394' : PAINT[k][1], ink: e ? '#fff' : '#18213a', title: base };
+    // 已有人：保留顏色＋深色框，看得出是誰（11-29）；VIP／公益沒填名＝橘框
+    if (s.status === 'sold' && o) return { kind: 'taken', bg: PAINT.gift[1], title: `${base}・已劃：第 ${o.no} 號 ${o.venue}` };
+    const w = s.owner;
+    if (s.status === 'sold' && w) {
+      const isVip = w.cat !== '買方';
+      const noName = isVip && BLANK.test((w.name ?? '').trim());
+      return { kind: 'taken', bg: TAKEN[w.cat] ?? (isVip ? TAKEN['公益'] : TAKEN['買方']), warn: noName,
+        title: `${base}・已劃：${w.cat}${w.org ? `・${w.org}` : ''}・${noName ? '未填姓名' : w.name}${w.orderNo ? `・${w.orderNo}` : ''}` };
+    }
+    return { kind: s.status as SeatLook['kind'], bg: PAINT[k][1], ink: '#18213a', title: `${base}・已劃走` };
   };
   const [note, setNote] = useState('');
   const run = async (body: Record<string, unknown>, label: string) => {
@@ -522,11 +535,12 @@ function Seats({ j, act }: { j: J; act: Act }) {
   };
   return (
     <div className="grid2">
-      <AdminMap floor="3F" seats={j.seats} vipInstalled={false} look={look} caption="框選或塗刷；已被選走的座位不會改"
+      <AdminMap floor="3F" seats={j.seats} vipInstalled={false} look={(s) => look(s as J['seats'][number])} caption="框選或塗刷；已被選走的座位不會改"
         onPaint={(ids) => run({ action: 'join.paint', kind: brush, seatIds: ids }, PAINT[brush][0])} />
       <div className="side"><div className="card">
         <h3 style={{ marginTop: 0 }}>三樓座位用途</h3>
-        <p className="small muted" style={{ marginTop: 0 }}>揪團贈席（粉紅）只能在<b>左2、右2</b>（兩側斜區）。中間三區（左1、中、右1，年代賣）塗「年代售出」：系統內誰都選不到。志工席：各群選不到，留給志工。<b>保留：公益</b>（綠）：公益負責人在票卡頁自己劃的座位池（數字＝空位／全部）。<b>灰色實心＝已有人劃走</b>，不能再改用途。</p>
+        <p className="small muted" style={{ marginTop: 0 }}>揪團贈席（粉紅）只能在<b>左2、右2</b>（兩側斜區）。中間三區（左1、中、右1，年代賣）塗「年代售出」：系統內誰都選不到。志工席：各群選不到，留給志工。<b>保留：公益</b>（綠）：公益負責人在票卡頁自己劃的座位池（數字＝空位／全部）。</p>
+        <p className="small" style={{ marginTop: 0 }}><b>已有人</b>＝原本顏色＋<b>深色框、粗字</b>，不能再改用途：粉紅＝揪團贈席已劃、綠＝公益、金＝VIP、淺藍＝一般買方；<span style={{ color: '#e8590c' }}>橘框＝VIP／公益還沒填姓名</span>。游標停在座位上看是誰。</p>
         <div className="row" style={{ gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
           <button className="btn small" onClick={() => window.confirm('左2、右2 的空位全部設為「揪團贈席」？（志工席、已選走的不動）') && run({ action: 'join.preset', which: 'side' }, '揪團贈席')}>一鍵：左2、右2＝揪團贈席</button>
           <button className="btn small" onClick={() => window.confirm('左1、中、右1 的空位全部設為「年代售出」？（志工席、已選走的不動）') && run({ action: 'join.preset', which: 'middle' }, '年代售出')}>一鍵：中間三區＝年代售出</button>

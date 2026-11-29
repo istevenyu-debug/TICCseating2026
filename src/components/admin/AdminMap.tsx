@@ -6,7 +6,7 @@ import { bundleClass, bundleIndex } from '@/lib/bundle';
 import { rowLabelCols, rowLabels, type Floor } from '@/lib/layout';
 
 type Seat = AdminState['seats'][number];
-export interface SeatLook { bg?: string; ink?: string; kind: 'free' | 'held' | 'pending' | 'sold' | 'blocked'; title: string; dim?: boolean; sel?: boolean }
+export interface SeatLook { bg?: string; ink?: string; kind: 'free' | 'held' | 'pending' | 'sold' | 'blocked' | 'taken'; title: string; dim?: boolean; sel?: boolean; warn?: boolean }
 
 interface Props {
   seats: Seat[];
@@ -116,7 +116,7 @@ export default function AdminMap({ seats, vipInstalled, look, onPaint, caption, 
               <button
                 key={s.id}
                 type="button"
-                className={`seat${s.type === 'wheelchair' ? ' wheel' : ''}${hot ? ' sel' : ''}${bundleClass(s, linkRight)}`}
+                className={`seat${s.type === 'wheelchair' ? ' wheel' : ''}${hot ? ' sel' : ''}${L.warn ? ' warn' : ''}${bundleClass(s, linkRight)}`}
                 data-k={L.kind}
                 style={{ gridColumn: s.x, gridRow: s.y, ['--z' as string]: L.bg, color: L.ink, opacity: L.dim ? 0.45 : undefined, cursor: canPaint ? 'pointer' : 'default' }}
                 title={L.title}

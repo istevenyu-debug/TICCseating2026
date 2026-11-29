@@ -1033,7 +1033,17 @@ export async function joinAdminState(db: Db, base = '', now = new Date()) {
     id: t.venueSeat.id, x: t.venueSeat.x, y: t.venueSeat.y, rowNo: t.venueSeat.rowNo, seatNo: t.venueSeat.seatNo, seatType: t.venueSeat.seatType, block: t.venueSeat.block, code: t.venueSeat.code,
     zoneId: t.eventSeat.zoneId, usageId: t.eventSeat.usageId, status: t.eventSeat.status, orderId: t.eventSeat.orderId, bundle: t.eventSeat.bundle,
   }).from(t.eventSeat).innerJoin(t.venueSeat, eq(t.venueSeat.id, t.eventSeat.seatId)).where(and(eq(t.eventSeat.eventId, ev.id), eq(t.venueSeat.floor, '3F')));
-  const seats = seatRows.map((s) => ({ id: s.id, x: s.x, y: s.y, no: s.seatNo, type: s.seatType, block: s.block, code: s.code, row: rowKey(s), label: seatLabel(s), zoneId: s.zoneId, usageId: s.usageId, status: s.status, orderId: s.orderId, bundle: s.bundle, installed: true }));
+  // 有訂單的座位：誰佔的（VIP／公益／一般買方）、持票人姓名，給三樓座位圖顯示（11-29）
+  const oids = [...new Set(seatRows.filter((s) => s.orderId).map((s) => s.orderId!))];
+  const oinfo = new Map<string, { cat: string; name: string; org: string; orderNo: string }>();
+  for (let i = 0; i < oids.length; i += 1000) {
+    for (const o of await db.select({ seatId: t.orderSeat.seatId, vip: t.orders.vip, cat: t.orders.vipCat, name: t.orderSeat.holderName, org: t.orders.vipOrg, orderNo: t.orders.orderNo })
+      .from(t.orderSeat).innerJoin(t.orders, eq(t.orders.id, t.orderSeat.orderId)).where(inArray(t.orderSeat.orderId, oids.slice(i, i + 1000)))) {
+      oinfo.set(o.seatId, { cat: o.vip ? (o.cat || '招待') : '買方', name: o.name ?? '', org: o.org, orderNo: o.orderNo ?? '' });
+    }
+  }
+  const seats = seatRows.map((s) => ({ id: s.id, x: s.x, y: s.y, no: s.seatNo, type: s.seatType, block: s.block, code: s.code, row: rowKey(s), label: seatLabel(s), zoneId: s.zoneId, usageId: s.usageId, status: s.status, orderId: s.orderId, bundle: s.bundle, installed: true,
+    owner: s.orderId ? oinfo.get(s.id) ?? null : null }));
   const label = new Map(seats.map((s) => [s.id, s]));
   const reg = new Map(regState.regs.map((r) => [r.id, r]));
   // 已上傳的年代名單：每筆訂單被哪一群回報（最新售出在上）

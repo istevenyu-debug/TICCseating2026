@@ -65,6 +65,8 @@ label.f { display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; co
 .seat[data-k="blocked"] { background: transparent; border: 1px dashed var(--line); color: var(--muted); cursor: not-allowed; }
 .seat.zb[data-k="blocked"] { background: var(--z); border: 1px solid transparent; color: #3a2a5a; } /* 只看、不能選的有色座位（例：志工席） */
 .seat[data-k="sold"] { background: var(--sold); color: var(--surface); cursor: not-allowed; }
+.seat[data-k="taken"] { background: var(--z); color: #111; font-weight: 800; box-shadow: inset 0 0 0 2px rgba(20, 24, 40, .75); cursor: not-allowed; } /* 已有人但保留顏色（十二 三樓圖） */
+.seat[data-k="taken"].warn { box-shadow: inset 0 0 0 2.5px #e8590c; }
 .seat[data-k="pending"] { background: repeating-linear-gradient(45deg, var(--pending) 0 3px, transparent 3px 6px); border-color: var(--pending); color: var(--muted); cursor: not-allowed; }
 .seat[data-k="held"] { background: repeating-linear-gradient(-45deg, var(--sold) 0 2px, transparent 2px 5px); color: var(--muted); cursor: not-allowed; }
 .seat.sel { outline: 2.5px solid var(--red); outline-offset: -1px; z-index: 1; }
