@@ -12,6 +12,7 @@ import * as t from '@/db/schema';
 import { BookingError } from './booking';
 import { createGates } from './ticket';
 import { PRACTICE_ITEMS, liveAt } from './practice';
+import { deleteNotice, leadComms, postNotice, setHelpStatus } from './crewComms';
 import { isValidEmail } from './validation';
 
 const LEAD_KEY = 'crew.lead';
@@ -236,6 +237,7 @@ export async function leadState(db: Db, token: string, auth: CrewAuth, base: str
   });
   return {
     event: ev.name, showAt: ev.showAt.toISOString(), liveAt: live.toISOString(), practice: now < live, now: now.toISOString(),
+    ...(await leadComms(db, ev.id, gates, crew)),
     asAdmin, practiceItems: PRACTICE_ITEMS.map((x) => ({ id: x.id, title: x.title })), lead: { name: l.name, lineId: l.lineId }, joinUrl: `${base}/crew/j/${l.joinToken}`, practiceUrl: `${base}/crew/practice`,
     positions,
     crew: crew.map((c) => {
@@ -293,7 +295,10 @@ export type LeadAction =
   | { action: 'mail.one'; crewId: number }
   | { action: 'line'; crewId: number }
   | { action: 'crew.remove'; crewId: number }
-  | { action: 'crew.edit'; crewId: number; name: string; email: string; phone: string };
+  | { action: 'crew.edit'; crewId: number; name: string; email: string; phone: string }
+  | { action: 'notice.post'; text: string; target: string }
+  | { action: 'notice.delete'; id: number }
+  | { action: 'help.status'; id: number; status: 'open' | 'doing' | 'done' };
 
 export async function leadAction(db: Db, token: string, auth: CrewAuth, a: LeadAction, base: string, now = new Date()) {
   const { actor } = await authed(db, token, auth, now);
@@ -320,6 +325,9 @@ export async function leadAction(db: Db, token: string, auth: CrewAuth, a: LeadA
       await db.insert(t.auditLog).values({ actor, action: 'gate_update', target: `gate:${a.gateId}`, detail: JSON.stringify({ renewToken: true }) });
       return { ok: true };
     }
+    case 'notice.post': return postNotice(db, ev.id, actor, a.text, a.target);
+    case 'notice.delete': return deleteNotice(db, ev.id, actor, a.id);
+    case 'help.status': return setHelpStatus(db, ev.id, actor, a.id, a.status);
     case 'pos.edit': {
       const g = await gateOf(a.gateId);
       const set: Partial<typeof t.gate.$inferInsert> = {};

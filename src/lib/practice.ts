@@ -91,6 +91,7 @@ export async function practiceStats(db: Db) {
 export async function clearPractice(db: Db, actor: string) {
   const ev = await ev0(db);
   const del = await db.delete(t.checkinPractice).where(eq(t.checkinPractice.eventId, ev.id)).returning({ id: t.checkinPractice.id });
+  await db.delete(t.crewHelp).where(and(eq(t.crewHelp.eventId, ev.id), eq(t.crewHelp.practice, true))); // 練習時送的求助
   await db.insert(t.auditLog).values({ actor, action: 'checkin_practice_clear', target: 'checkin_practice', detail: JSON.stringify({ count: del.length }) });
   return { count: del.length };
 }

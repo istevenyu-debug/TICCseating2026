@@ -2,7 +2,8 @@ import { z } from 'zod';
 import { getDb } from '@/db/client';
 import { BookingError } from '@/lib/booking';
 import { handle, readJson } from '@/lib/api';
-import { gateInfo, resetPractice, scan, searchTickets } from '@/lib/ticket';
+import { gateByToken, gateInfo, resetPractice, scan, searchTickets } from '@/lib/ticket';
+import { HELP_KINDS, type HelpKind, postHelp, readNotice } from '@/lib/crewComms';
 
 export const dynamic = 'force-dynamic';
 
@@ -15,7 +16,10 @@ export async function GET(req: Request, { params }: { params: { token: string } 
   });
 }
 
-const body = z.object({ qr: z.string().max(200).optional(), serial: z.string().max(40).optional(), paper: z.number().int().min(-1).max(100000).optional(), resetPractice: z.literal(true).optional() });
+const body = z.object({ qr: z.string().max(200).optional(), serial: z.string().max(40).optional(), paper: z.number().int().min(-1).max(100000).optional(), resetPractice: z.literal(true).optional(),
+  noticeRead: z.number().int().positive().optional(),
+  help: z.object({ kind: z.string().refine((k) => k in HELP_KINDS), text: z.string().max(200).optional(), ticket: z.record(z.string().max(80)).optional() }).optional(),
+});
 
 /** 掃描（qr）或手動輸入序號（serial）入場 */
 export async function POST(req: Request, { params }: { params: { token: string } }) {
@@ -23,6 +27,11 @@ export async function POST(req: Request, { params }: { params: { token: string }
     const p = body.safeParse(await readJson(req));
     if (!p.success) throw new BookingError('INVALID', '資料格式不正確');
     if (p.data.resetPractice) return resetPractice(await getDb(), params.token);
+    if (p.data.noticeRead || p.data.help) {
+      const db = await getDb();
+      const g = await gateByToken(db, params.token);
+      return p.data.noticeRead ? readNotice(db, g, p.data.noticeRead) : postHelp(db, g, { ...p.data.help!, kind: p.data.help!.kind as HelpKind });
+    }
     return scan(await getDb(), params.token, p.data);
   });
 }

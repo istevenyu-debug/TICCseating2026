@@ -8,7 +8,10 @@ type Crew = {
   id: number; name: string; email: string; phone: string; friend: boolean; gateId: number | null; gateName: string;
   mail: { status: string; error: string; at: string } | null; mailStale: boolean; lineAt: string | null; line: string; createdAt: string;
 };
-type State = { asAdmin?: boolean; practiceItems: { id: string; title: string }[]; event: string; showAt: string; liveAt: string; practice: boolean; now: string; lead: { name: string; lineId: string }; joinUrl: string; practiceUrl: string; positions: Pos[]; crew: Crew[] };
+type Notice = { id: number; text: string; by: string; at: string; target: string; targetLabel: string; read: number; total: number; unread: string[] };
+type Help = { id: number; kind: string; label: string; text: string; status: string; practice: boolean; at: string; gate: string; by: string; phone: string; ticket: { serial?: string; label?: string; holder?: string; prevAt?: string; prevGate?: string } | null };
+type Attempt = { id: number; at: string; gate: string; result: string; reason: string; label: string; prevAt: string | null; prevGate: string };
+type State = { asAdmin?: boolean; practiceItems: { id: string; title: string }[]; notices: Notice[]; helps: Help[]; attempts: Attempt[]; floors: string[]; openHelps: number; event: string; showAt: string; liveAt: string; practice: boolean; now: string; lead: { name: string; lineId: string }; joinUrl: string; practiceUrl: string; positions: Pos[]; crew: Crew[] };
 type Preview = { send: { id: number; name: string; email: string; gate: string; again: boolean }[]; skipSent: number; skipNoGate: number };
 type Res<T> = { ok: true; data: T } | { ok: false; code?: string; message: string };
 type Tab = 'join' | 'assign' | 'send' | 'prac' | 'day';
@@ -35,6 +38,9 @@ export default function CrewLeadApp({ token }: { token: string }) {
   const [edit, setEdit] = useState<Crew | null>(null);
   const [newPos, setNewPos] = useState('');
   const [editPos, setEditPos] = useState(false);
+  const [nText, setNText] = useState('');
+  const [nTarget, setNTarget] = useState('all');
+  const [showDone, setShowDone] = useState(false);
   const [standalone, setStandalone] = useState(true);
   const [needAuth, setNeedAuth] = useState(false);
   const tkKey = `crew-tk:${token}`;
@@ -97,7 +103,7 @@ export default function CrewLeadApp({ token }: { token: string }) {
         <div style={{ fontSize: 12, opacity: 0.8, marginTop: 2 }}>{st.event}{st.lead.name ? `・負責人 ${st.lead.name}` : ''}{st.asAdmin ? '・系統管理員檢視' : ''}</div>
         <nav style={{ display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0,1fr))', marginTop: 10 }}>
           {tabs.map(([k, label]) => (
-            <button key={k} onClick={() => go(k)} style={{ background: 'none', border: 0, color: '#fff', padding: '8px 0 10px', fontSize: 15, borderBottom: tab === k ? '3px solid #f0c060' : '3px solid transparent', opacity: tab === k ? 1 : 0.75 }}>{label}</button>
+            <button key={k} onClick={() => go(k)} style={{ background: 'none', border: 0, color: '#fff', padding: '8px 0 10px', fontSize: 15, borderBottom: tab === k ? '3px solid #f0c060' : '3px solid transparent', opacity: tab === k ? 1 : 0.75 }}>{label}{k === 'day' && st.openHelps > 0 && <span style={{ marginLeft: 4, background: '#e24b4a', color: '#fff', borderRadius: 999, padding: '0 6px', fontSize: 12 }}>{st.openHelps}</span>}</button>
           ))}
         </nav>
       </header>
@@ -254,6 +260,51 @@ export default function CrewLeadApp({ token }: { token: string }) {
         </>}
 
         {tab === 'day' && <>
+          <div className="card" style={{ borderColor: st.openHelps ? '#a32d2d' : undefined }}>
+            <h2>求助 {st.openHelps > 0 ? <span style={{ color: C.bad }}>{st.openHelps} 筆待處理</span> : <span className="small muted">目前沒有</span>}
+              <button className="btn small" onClick={() => setShowDone(!showDone)}>{showDone ? '隱藏已處理' : '看已處理'}</button></h2>
+            {st.helps.filter((h) => showDone || h.status !== 'done').map((h) => (
+              <div key={h.id} style={{ borderTop: `1px solid ${C.line}`, padding: '8px 0', opacity: h.status === 'done' ? 0.6 : 1 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                  <b style={{ color: h.status === 'open' ? C.bad : h.status === 'doing' ? C.warn : C.ok }}>{h.label}{h.practice ? '（練習）' : ''}</b>
+                  <span className="small muted">{tw(h.at)}</span>
+                </div>
+                <div className="small">{h.gate}・{h.by || '（未分配）'}{h.phone && <>　<a href={`tel:${h.phone}`}>打電話</a></>}</div>
+                {h.text && <div className="small">「{h.text}」</div>}
+                {h.ticket && <div className="small" style={{ background: '#fbe9e7', borderRadius: 6, padding: '4px 8px', marginTop: 4 }}>
+                  {h.ticket.label}{h.ticket.holder ? `・${h.ticket.holder}` : ''}{h.ticket.prevAt ? `｜第一次入場 ${tw(h.ticket.prevAt)} ${h.ticket.prevGate ?? ''}` : ''}
+                </div>}
+                <div className="row" style={{ marginTop: 6 }}>
+                  {h.status !== 'doing' && h.status !== 'done' && <button className="btn small" disabled={busy} onClick={() => act({ action: 'help.status', id: h.id, status: 'doing' })}>處理中</button>}
+                  {h.status !== 'done' && <button className="btn small pri" disabled={busy} onClick={() => act({ action: 'help.status', id: h.id, status: 'done' })}>已處理</button>}
+                  {h.status === 'done' && <button className="btn small" disabled={busy} onClick={() => act({ action: 'help.status', id: h.id, status: 'open' })}>改回待處理</button>}
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="card">
+            <h2>發公告 <span className="small muted">出現在志工驗票頁上方</span></h2>
+            <textarea value={nText} onChange={(e) => setNText(e.target.value)} rows={2} maxLength={300} placeholder="例：3F 餘位：18 排 1–4 號；19:20 起請到座位區協助帶位" style={{ width: '100%' }} />
+            <div className="row" style={{ marginTop: 6 }}>
+              <select value={nTarget} onChange={(e) => setNTarget(e.target.value)}>
+                <option value="all">全部</option>
+                {st.floors.map((f) => <option key={f} value={`floor:${f}`}>{f} 全部</option>)}
+                {st.positions.filter((p) => p.active && p.crewId).map((p) => <option key={p.id} value={`gate:${p.id}`}>{p.name}・{p.crewName}</option>)}
+              </select>
+              <button className="btn pri" disabled={busy || !nText.trim()} onClick={async () => { if (await act({ action: 'notice.post', text: nText, target: nTarget }, '已發佈公告')) setNText(''); }}>發佈</button>
+            </div>
+            {st.notices.map((n) => (
+              <div key={n.id} style={{ borderTop: `1px solid ${C.line}`, padding: '8px 0' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                  <span className="small muted">{tw(n.at)}・給 {n.targetLabel}</span>
+                  <b className="small" style={{ color: n.total && n.read >= n.total ? C.ok : C.warn }}>已讀 {n.read}/{n.total}</b>
+                </div>
+                <div>{n.text}</div>
+                {!!n.unread.length && <div className="small muted">未讀：{n.unread.join('、')}</div>}
+                <button className="btn small" style={{ marginTop: 4 }} disabled={busy} onClick={() => twice(`nd${n.id}`, () => act({ action: 'notice.delete', id: n.id }, '已刪除公告'))}>{sure === `nd${n.id}` ? '確定刪除？' : '刪除'}</button>
+              </div>
+            ))}
+          </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0,1fr))', gap: 10 }}>
             <div className="card" style={{ textAlign: 'center' }}><div className="small muted">在線</div><div style={{ fontSize: 26, fontWeight: 700 }}>{online} / {staffed.length}</div></div>
             <div className="card" style={{ textAlign: 'center' }}><div className="small muted">{st.practice ? '練習張數' : '已入場'}</div><div style={{ fontSize: 26, fontWeight: 700 }}>{st.positions.reduce((a, p) => a + (st.practice ? p.prac : p.here), 0)}</div></div>
@@ -279,6 +330,16 @@ export default function CrewLeadApp({ token }: { token: string }) {
               );
             })}
             <p className="small muted" style={{ marginBottom: 0 }}>手機遺失、連結外流時按「換新連結」。🔴＝打開過但現在離線（可能沒電、沒網路或關掉頁面），請打電話確認。</p>
+          </div>
+          <div className="card">
+            <h2>紅色紀錄 <span className="small muted">正式驗票時每次「已入場過」「無效」</span></h2>
+            {!st.attempts.length && <p className="small muted" style={{ margin: 0 }}>{st.practice ? '正式驗票開始後才會記錄（練習的在「練習」分頁）。' : '目前沒有。'}</p>}
+            {st.attempts.map((a) => (
+              <div key={a.id} className="small" style={{ borderTop: `1px solid ${C.line}`, padding: '6px 0', color: a.result === 'used' ? C.warn : C.bad }}>
+                {tw(a.at)}　{a.gate}　{a.result === 'used' ? '已入場過' : '無效'}　{a.label}
+                {a.result === 'used' && a.prevAt ? `｜第一次 ${tw(a.prevAt)} ${a.prevGate}` : ''}{a.reason ? `（${a.reason}）` : ''}
+              </div>
+            ))}
           </div>
         </>}
       </div>

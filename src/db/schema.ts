@@ -589,3 +589,50 @@ export const joinGift = pgTable('join_gift', {
   mailedAt: timestamp('mailed_at', { withTimezone: true }),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({ code: uniqueIndex('join_gift_code_idx').on(t.code), byEvent: index('join_gift_event_idx').on(t.eventId) }));
+
+/** 驗票公告（負責人 → 志工）：target＝all／floor:4F／gate:<id>，出現在驗票頁上方 */
+export const crewNotice = pgTable('crew_notice', {
+  id: serial('id').primaryKey(),
+  eventId: integer('event_id').notNull().references(() => event.id),
+  text: text('text').notNull(),
+  target: text('target').notNull().default('all'),
+  by: text('by').notNull().default(''),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+export const crewNoticeRead = pgTable('crew_notice_read', {
+  id: serial('id').primaryKey(),
+  noticeId: integer('notice_id').notNull(),
+  gateId: integer('gate_id').notNull(),
+  at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({ one: uniqueIndex('crew_notice_read_idx').on(t.noticeId, t.gateId) }));
+
+/** 志工求助（志工 → 負責人）；「送協調」會帶票、座位、第一次入場 */
+export const crewHelp = pgTable('crew_help', {
+  id: serial('id').primaryKey(),
+  eventId: integer('event_id').notNull().references(() => event.id),
+  gateId: integer('gate_id').notNull(),
+  kind: text('kind').notNull(), // dispute / support / wristband / battery / other
+  text: text('text').notNull().default(''),
+  ticket: text('ticket').notNull().default(''), // JSON：serial、label、holder、prevAt、prevGate
+  status: text('status').notNull().default('open'), // open / doing / done
+  practice: boolean('practice').notNull().default(false),
+  by: text('by').notNull().default(''),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** 正式驗票時每次紅色畫面（已入場過、無效）都記一筆，事後追蹤 */
+export const checkinAttempt = pgTable('checkin_attempt', {
+  id: serial('id').primaryKey(),
+  eventId: integer('event_id').notNull().references(() => event.id),
+  gateId: integer('gate_id'),
+  serial: text('serial').notNull().default(''),
+  result: text('result').notNull(), // used / invalid
+  reason: text('reason').notNull().default(''),
+  label: text('label').notNull().default(''),
+  prevAt: timestamp('prev_at', { withTimezone: true }),
+  prevGate: text('prev_gate').notNull().default(''),
+  raw: text('raw').notNull().default(''),
+  manual: boolean('manual').notNull().default(false),
+  at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
+});

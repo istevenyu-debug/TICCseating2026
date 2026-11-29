@@ -288,6 +288,13 @@
       "when": 1795911583709,
       "tag": "0040_practice_item",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1795915935810,
+      "tag": "0041_crew_notice_help",
+      "breakpoints": true
     }
   ]
 }

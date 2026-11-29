@@ -12,6 +12,7 @@ import { ticketData } from './admin';
 
 import { qrSecret, readQr } from './qr';
 import { findGiftTicket, giftCheckRows, giftPaperSerial, isGiftPaperSerial, isGiftSerial } from './joinGift';
+import { gateComms } from './crewComms';
 import { PRACTICE_ITEMS, PRACTICE_NAME, PRACTICE_SEAT, type PracticeId, isPracticeQr, isPracticeSerial, liveAt, practiceHere, practiceIdOf, resetPracticeGate } from './practice';
 import { ERA_SEAT, eraSerial, parseEraQr } from './eraQr';
 import { isSafeMode } from './safeMode';
@@ -73,7 +74,7 @@ export async function updateGate(db: Db, actor: string, id: number, v: { active?
   await db.insert(t.auditLog).values({ actor, action: 'gate_update', target: `gate:${id}`, detail: JSON.stringify(v) });
 }
 
-async function gateByToken(db: Db, token: string) {
+export async function gateByToken(db: Db, token: string) {
   const [g] = await db.select().from(t.gate).where(eq(t.gate.token, token));
   if (!g) throw new BookingError('LINK_NOT_FOUND', '驗票連結不存在，請向主辦方索取正確連結。');
   if (!g.active) throw new BookingError('LINK_DISABLED', '這條驗票連結已停用，請向主辦方索取新連結。');
@@ -104,7 +105,7 @@ export async function gateInfo(db: Db, token: string, now = new Date()) {
   const g = await gateByToken(db, token);
   await touchGate(db, g.id, now);
   const [ev] = await db.select().from(t.event).where(eq(t.event.id, g.eventId));
-  return { gate: g.name, event: ev.name, showAt: ev.showAt.toISOString(), safeMode: isSafeMode(), ...(await counts(db, ev.id, g.id, now)) };
+  return { gate: g.name, event: ev.name, showAt: ev.showAt.toISOString(), safeMode: isSafeMode(), ...(await counts(db, ev.id, g.id, now)), ...(await gateComms(db, g)) };
 }
 
 /** 練習單的題目：pItem＝題號、pNote＝做對時的說明 */
@@ -133,6 +134,14 @@ export async function scan(db: Db, token: string, input: { qr?: string; serial?:
     // 練習時無效的掃描也記下來（看年代紙本格式、志工練了什麼）
     if (practice && r.result === 'invalid') {
       await db.insert(t.checkinPractice).values({ eventId: g.eventId, gateId: g.id, key: null, kind, item, label: label || raw, result: 'invalid', reason: r.reason, raw, manual, at: now });
+    }
+    // 正式驗票：每次紅色畫面（已入場過、無效）都記一筆，事後追蹤
+    if (!practice && r.result !== 'ok') {
+      await db.insert(t.checkinAttempt).values({
+        eventId: g.eventId, gateId: g.id, serial: r.result === 'used' ? r.serial : '', result: r.result, reason: r.result === 'invalid' ? r.reason : '',
+        label: label || (r.result === 'used' ? `${r.label}・${r.holderName}` : raw), prevAt: r.result === 'used' ? new Date(r.at) : null,
+        prevGate: r.result === 'used' ? r.gate : '', raw, manual, at: now,
+      });
     }
     return { ...r, ...(await counts(db, g.eventId, g.id, now)) };
   };

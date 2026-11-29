@@ -290,3 +290,61 @@ describe('負責人設定驗票位置', () => {
     expect(c.code).toBeTruthy();
   });
 });
+
+describe('公告、求助、紅色紀錄', () => {
+  it('公告依對象出現、已讀統計；求助 10 秒內不能連送、送協調帶票；正式驗票每次紅色都記；清除練習連練習求助一起清', async () => {
+    const { floorOf, postHelp, readNotice } = await import('@/lib/crewComms');
+    expect([floorOf('4F左-A'), floorOf('2M-A'), floorOf('5樓右'), floorOf('服務台')]).toEqual(['4F', '2M', '5F', '']);
+    await saveLead(db, 'admin', { name: '林', email: 'lead@example.com', lineId: '' });
+    const l = await getLead(db);
+    await leadAction(db, l.token, { action: 'pos.add', names: ['5F右-A'] }, BASE);
+    for (const [n, e] of [['甲', 'a@x.co'], ['乙', 'b@x.co'], ['丙', 'c@x.co']]) await crewSignup(db, l.joinToken, { name: n, email: e, phone: '0912345678' });
+    let st = await leadState(db, l.token, BASE);
+    const pid = (n: string) => st.positions.find((p) => p.name === n)!.id;
+    const cid = (n: string) => st.crew.find((c) => c.name === n)!.id;
+    await leadAction(db, l.token, { action: 'assign', gateId: pid('4F左-A'), crewId: cid('甲') }, BASE);
+    await leadAction(db, l.token, { action: 'assign', gateId: pid('4F左-B'), crewId: cid('乙') }, BASE);
+    await leadAction(db, l.token, { action: 'assign', gateId: pid('5F右-A'), crewId: cid('丙') }, BASE);
+    expect(await msg(leadAction(db, l.token, { action: 'notice.post', text: ' ', target: 'all' }, BASE))).toContain('內容');
+    await leadAction(db, l.token, { action: 'notice.post', text: '全部：19:20 帶位', target: 'all' }, BASE);
+    await leadAction(db, l.token, { action: 'notice.post', text: '4F 餘位 18 排', target: 'floor:4F' }, BASE);
+    await leadAction(db, l.token, { action: 'notice.post', text: '只給丙', target: `gate:${pid('5F右-A')}` }, BASE);
+    const iA = await gateInfo(db, tok['4F左-A'], before);
+    expect(iA.notices.map((n) => n.text)).toEqual(['4F 餘位 18 排', '全部：19:20 帶位']);
+    st = await leadState(db, l.token, BASE);
+    expect(st.floors).toEqual(['4F', '5F']);
+    const tokC = (await (await import('@/lib/ticket')).listGates(db)).find((g) => g.name === '5F右-A')!.token;
+    expect((await gateInfo(db, tokC, before)).notices.map((n) => n.text)).toEqual(['只給丙', '全部：19:20 帶位']);
+    const gA = { id: pid('4F左-A'), eventId: 1, name: '4F左-A' };
+    await readNotice(db, gA, iA.notices[1].id);
+    expect(await msg(readNotice(db, gA, st.notices.find((n) => n.text === '只給丙')!.id))).toContain('找不到');
+    st = await leadState(db, l.token, BASE);
+    const all = st.notices.find((n) => n.text.startsWith('全部'))!;
+    expect(all).toMatchObject({ read: 1, total: 3 });
+    expect(all.unread.join()).toContain('乙');
+    // 求助（練習時間內送的）
+    const now = new Date('2026-12-09T16:00:00+08:00');
+    await postHelp(db, gA, { kind: 'dispute', ticket: { serial: 'X-1', label: '2 樓 3 排 1 號', holder: '王大明', prevAt: now.toISOString(), prevGate: '4F左-B' } }, now);
+    expect(await msg(postHelp(db, gA, { kind: 'support' }, new Date(now.getTime() + 5000)))).toContain('剛剛送過');
+    await postHelp(db, gA, { kind: 'wristband', text: '剩 5 個' }, new Date(now.getTime() + 15_000));
+    st = await leadState(db, l.token, BASE);
+    expect(st.openHelps).toBe(2);
+    expect(st.helps[1]).toMatchObject({ kind: 'dispute', by: '甲', practice: true, ticket: { holder: '王大明' } });
+    await leadAction(db, l.token, { action: 'help.status', id: st.helps[0].id, status: 'done' }, BASE);
+    expect((await leadState(db, l.token, BASE)).openHelps).toBe(1);
+    expect((await gateInfo(db, tok['4F左-A'], before)).helps[0]).toMatchObject({ kind: 'wristband', status: 'done' });
+    // 紅色紀錄：只有正式驗票才記
+    await scan(db, tok['4F左-A'], { qr }, before);
+    await scan(db, tok['4F左-A'], { qr }, before);
+    expect(await db.select().from(t.checkinAttempt)).toHaveLength(0);
+    await scan(db, tok['4F左-A'], { qr }, after);
+    await scan(db, tok['4F左-B'], { qr }, after);
+    await scan(db, tok['4F左-B'], { qr: 'HELLO' }, after);
+    st = await leadState(db, l.token, BASE);
+    expect(st.attempts.map((a) => a.result)).toEqual(['invalid', 'used']);
+    expect(st.attempts[1]).toMatchObject({ gate: '4F左-B', prevGate: '4F左-A', label: expect.stringContaining('王大明') });
+    // 清除練習：練習時送的求助一起清
+    await clearPractice(db, 'admin');
+    expect((await leadState(db, l.token, BASE)).helps).toHaveLength(0);
+  });
+});

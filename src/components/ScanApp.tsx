@@ -3,7 +3,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 type Cnt = { total: number; entered: number; here: number; era: number; practice?: boolean; liveAt?: string; prac?: number };
-type Info = Cnt & { gate: string; event: string; showAt: string; safeMode?: boolean };
+type Notice = { id: number; text: string; by: string; at: string; read: boolean };
+type MyHelp = { id: number; kind: string; label: string; text: string; status: string; at: string };
+type Info = Cnt & { gate: string; event: string; showAt: string; safeMode?: boolean; notices?: Notice[]; helps?: MyHelp[] };
+const HELP_OPTS: [string, string][] = [['dispute', '有糾紛／已入場過'], ['support', '需要支援'], ['wristband', '手環不夠'], ['battery', '手機快沒電'], ['other', '其他']];
 type Ok = { result: 'ok'; serial: string; label: string; code: string; zoneName: string; side: string; holderName: string; holderId4: string; orderNo: string; manual: boolean; isEra?: true; eraPaper?: true; giftPaper?: true };
 type Used = { result: 'used'; serial: string; label: string; holderName: string; at: string; gate: string; isEra?: true };
 type Bad = { result: 'invalid'; reason: string };
@@ -55,12 +58,27 @@ export default function ScanApp({ token }: { token: string }) {
   const hold = useRef(0); // 顯示結果期間暫停掃描
   const [resetSure, setResetSure] = useState(false);
   const [notice, setNotice] = useState('');
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [helpText, setHelpText] = useState('');
+  const [helpMsg, setHelpMsg] = useState('');
+  const [sentDispute, setSentDispute] = useState('');
+  const seenNotice = useRef<Set<number> | null>(null);
   const post = (body: unknown) => call<unknown>(url, body);
 
   const load = useCallback(async () => {
     const r = await call<Info>(url);
-    if (r.ok) setInfo(r.data); else setFatal(r.message);
+    if (!r.ok) { setFatal(r.message); return; }
+    setInfo(r.data);
+    // 新公告：嗶一聲（第一次載入不響）
+    const ids = (r.data.notices ?? []).filter((n) => !n.read).map((n) => n.id);
+    if (seenNotice.current && ids.some((x) => !seenNotice.current!.has(x))) { beep(true); try { navigator.vibrate?.([200, 100, 200]); } catch { /* 不支援 */ } }
+    seenNotice.current = new Set([...(seenNotice.current ?? []), ...ids]);
   }, [url]);
+  const sendHelp = async (kind: string, text: string, ticket?: Record<string, string>) => {
+    const r = await post({ help: { kind, text, ticket } });
+    if (r.ok) { setHelpMsg('已送給負責人，請稍等。'); setHelpOpen(false); setHelpText(''); load(); } else setHelpMsg(r.message);
+    return r.ok;
+  };
   useEffect(() => { load(); const i = setInterval(load, 20_000); return () => clearInterval(i); }, [load]);
 
   const submit = useCallback(async (body: { qr?: string; serial?: string; paper?: number }) => {
@@ -151,6 +169,13 @@ export default function ScanApp({ token }: { token: string }) {
           : <div className="scan-count"><b>{info.entered}</b> / {info.total}<div className="scan-sub">本門 {info.here}・年代 {info.era}</div></div>}
       </header>
 
+      {(info.notices ?? []).filter((n) => !n.read).slice(0, 3).map((n) => (
+        <div key={n.id} style={{ background: '#fff4c2', color: '#3d2c00', borderBottom: '2px solid #b58b00', padding: '8px 16px', display: 'flex', gap: 10, alignItems: 'flex-start' }}>
+          <span style={{ flex: 1, fontSize: 16, lineHeight: 1.5 }}><b>公告</b>　{n.text}<span style={{ display: 'block', fontSize: 12, opacity: 0.75 }}>{n.by ? `${n.by}・` : ''}{hhmm(n.at)}</span></span>
+          <button style={{ background: '#3d2c00', color: '#fff4c2', border: 0, borderRadius: 6, padding: '6px 10px', fontSize: 14, flex: 'none' }}
+            onClick={async () => { await post({ noticeRead: n.id }); load(); }}>知道了</button>
+        </div>
+      ))}
       <div className="scan-cam">
         <video ref={video} playsInline muted aria-label="相機畫面" style={{ display: cam === 'on' ? 'block' : 'none' }} />
         {cam === 'on' && <div className="scan-frame" aria-hidden="true" />}
@@ -194,6 +219,14 @@ export default function ScanApp({ token }: { token: string }) {
               <div>持票人 {res.holderName}</div>
               <div className="scan-holder">已於 <b>{hhmm(res.at)}</b> 從 <b>{res.gate}</b> 入場</div>
             </>}
+            {res.result === 'used' && (
+              sentDispute === `${res.serial}|${res.at}` ? <div className="scan-sub" style={{ marginTop: 8, fontWeight: 700 }}>已送協調，請對方到旁邊稍等</div>
+                : <button className="scan-btn small" style={{ marginTop: 10, background: '#fff', color: '#b3261e' }} onClick={async (e) => {
+                  e.stopPropagation();
+                  const ok = await sendHelp('dispute', '', { serial: res.serial, label: res.label, holder: res.holderName, prevAt: res.at, prevGate: res.gate });
+                  if (ok) setSentDispute(`${res.serial}|${res.at}`);
+                }}>送協調（通知負責人）</button>
+            )}
             {res.result === 'invalid' && <>
               <div className="scan-big">✗ 無效</div>
               <div className="scan-holder">{res.reason}</div>
@@ -228,6 +261,19 @@ export default function ScanApp({ token }: { token: string }) {
             )) : <div className="scan-sub">{/^\s*\d{1,2}\s*[-排\s]\s*\d{1,3}/.test(q) ? '這個座位不是紙本贈席：若是年代票，請直接掃 QR' : '查無資料'}</div>}
           </div>
         )}
+        <div className="scan-row" style={{ alignItems: 'center' }}>
+          <button className="scan-btn small ghost" onClick={() => { setHelpOpen(!helpOpen); setHelpMsg(''); }}>{helpOpen ? '關閉' : '求助負責人'}</button>
+          {(info.helps ?? [])[0] && <span className="scan-sub">最近一次：{info.helps![0].label}・{info.helps![0].status === 'done' ? '已處理' : info.helps![0].status === 'doing' ? '處理中' : '已送出'}</span>}
+        </div>
+        {helpOpen && (
+          <div className="scan-found">
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              {HELP_OPTS.map(([k, l]) => <button key={k} className="scan-btn small" onClick={() => sendHelp(k, helpText)}>{l}</button>)}
+            </div>
+            <input value={helpText} onChange={(e) => setHelpText(e.target.value)} placeholder="補充說明（可不填），再按上面的按鈕" aria-label="求助說明" style={{ marginTop: 8, width: '100%' }} />
+          </div>
+        )}
+        {helpMsg && <p className="scan-sub" style={{ fontWeight: 700 }}>{helpMsg}</p>}
         <p className="scan-sub">手動入場請先核對持票人姓名。結果畫面點一下即可繼續掃下一張。</p>
       </section>
     </main>
