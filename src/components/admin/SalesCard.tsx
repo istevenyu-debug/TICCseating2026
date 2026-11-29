@@ -47,7 +47,7 @@ export function SalesCard({ s, act, admin, busy }: { s: SalesOverview | null; ac
               <tr key={`p${p.id}`} className="small">
                 <td style={{ paddingLeft: 14 }}>{p.name}<span className="muted">（{p.size} 席一組）</span>
                   {admin && edit && <button className="btn small" style={{ marginLeft: 6, padding: '0 6px' }} disabled={busy} onClick={() => act({ action: 'sales.hidePlan', id: p.id, hidden: true }, `「${p.name}」不列入銷售總覽`)}>不列入</button>}
-                  <div className="muted" style={{ whiteSpace: 'normal', maxWidth: 230 }}>{[p.pending ? `待確認 ${p.pending}` : '', p.owed ? `已付未劃 ${p.owed}` : '', p.vip ? `招待佔 ${p.vip}` : ''].filter(Boolean).join('・') || '　'}</div></td>
+                  <div className="muted" style={{ whiteSpace: 'normal', maxWidth: 230 }}>{[p.pending ? `待確認 ${p.pending}` : '', p.owed ? `已付未劃 ${p.owed}` : '', p.vip ? `VIP／公益佔 ${p.vip} 組` : ''].filter(Boolean).join('・') || '　'}</div></td>
                 <td style={r}>{n(p.sold + p.pending + p.owed + p.vip + p.left)} 組</td>
                 <td style={r}>{n(p.sold)} 組</td>
                 <td style={{ ...r, fontWeight: 700, whiteSpace: 'nowrap', color: p.left === 0 ? 'var(--red)' : undefined }}>{p.left === 0 ? '售完' : <>{n(p.left)} 組{pct(p.left, p.sold + p.pending + p.owed + p.vip + p.left)}</>}</td>

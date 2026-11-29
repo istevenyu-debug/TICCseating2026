@@ -219,7 +219,7 @@ export async function salesOverview(db: Db, now = new Date()) {
 
   const silver = await eraSales(db, ev.id);
 
-  /* 2M 依組合方案（尊榮席、感恩席…）：已售組、待確認組、已付未劃、招待佔用、還可賣幾組 */
+  /* 2M 依組合方案（尊榮席、感恩席…）：已售組、待確認組、已付未劃、VIP／公益佔用、還可賣幾組 */
   const vipRows = await db.select({ zoneId: t.eventSeat.zoneId, n: sql<number>`count(*)::int` }).from(t.eventSeat)
     .innerJoin(t.venueSeat, eq(t.venueSeat.id, t.eventSeat.seatId)).innerJoin(t.orders, eq(t.orders.id, t.eventSeat.orderId))
     .where(and(eq(t.eventSeat.eventId, ev.id), eq(t.venueSeat.floor, '2M'), eq(t.orders.vip, true), inArray(t.eventSeat.status, ['sold', 'pending'])))
