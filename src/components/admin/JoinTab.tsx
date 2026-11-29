@@ -501,13 +501,13 @@ function ClearTest({ act, busy }: { act: Act; busy: boolean }) {
 }
 
 /* ---------- 三樓座位 ---------- */
-const PAINT: Record<'gift' | 'era' | 'vol' | 'sale', [string, string]> = { gift: ['揪團贈席', '#f8b9cf'], era: ['年代售出', '#cfcfcf'], vol: ['志工席', '#c9b3f0'], sale: ['恢復可售', '#e8f3fb'] };
+const PAINT: Record<'gift' | 'era' | 'vol' | 'charity' | 'sale', [string, string]> = { gift: ['揪團贈席', '#f8b9cf'], era: ['年代售出', '#cfcfcf'], vol: ['志工席', '#c9b3f0'], charity: ['保留：公益', '#9fdcc0'], sale: ['恢復可售', '#e8f3fb'] };
 function Seats({ j, act }: { j: J; act: Act }) {
-  const [brush, setBrush] = useState<'gift' | 'era' | 'vol' | 'sale'>('gift');
+  const [brush, setBrush] = useState<'gift' | 'era' | 'vol' | 'charity' | 'sale'>('gift');
   const owner = useMemo(() => new Map(j.slots.filter((x) => x.seatId).map((x) => [x.seatId!, x])), [j.slots]);
   const cnt = (id: number, free?: boolean) => j.seats.filter((s) => s.usageId === id && (!free || s.status === 'free')).length;
   const eraSold = useMemo(() => new Set(j.eraSeats), [j.eraSeats]);
-  const kindOf = (s: J['seats'][number]) => (s.usageId === j.usage.gift ? 'gift' : s.usageId === j.usage.era ? 'era' : s.usageId === j.usage.vol ? 'vol' : 'sale');
+  const kindOf = (s: J['seats'][number]) => (s.usageId === j.usage.gift ? 'gift' : s.usageId === j.usage.era ? 'era' : s.usageId === j.usage.vol ? 'vol' : s.usageId === j.usage.charity ? 'charity' : 'sale');
   const look = (s: J['seats'][number]): SeatLook => {
     const o = owner.get(s.id);
     const k = kindOf(s);
@@ -526,17 +526,17 @@ function Seats({ j, act }: { j: J; act: Act }) {
         onPaint={(ids) => run({ action: 'join.paint', kind: brush, seatIds: ids }, PAINT[brush][0])} />
       <div className="side"><div className="card">
         <h3 style={{ marginTop: 0 }}>三樓座位用途</h3>
-        <p className="small muted" style={{ marginTop: 0 }}>揪團贈席（粉紅）只能在<b>左2、右2</b>（兩側斜區）。中間三區（左1、中、右1，年代賣）塗「年代售出」：系統內誰都選不到。志工席：各群選不到，留給志工。</p>
+        <p className="small muted" style={{ marginTop: 0 }}>揪團贈席（粉紅）只能在<b>左2、右2</b>（兩側斜區）。中間三區（左1、中、右1，年代賣）塗「年代售出」：系統內誰都選不到。志工席：各群選不到，留給志工。<b>保留：公益</b>（綠）：公益負責人在票卡頁自己劃的座位池（數字＝空位／全部）。<b>灰色實心＝已有人劃走</b>，不能再改用途。</p>
         <div className="row" style={{ gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
           <button className="btn small" onClick={() => window.confirm('左2、右2 的空位全部設為「揪團贈席」？（志工席、已選走的不動）') && run({ action: 'join.preset', which: 'side' }, '揪團贈席')}>一鍵：左2、右2＝揪團贈席</button>
           <button className="btn small" onClick={() => window.confirm('左1、中、右1 的空位全部設為「年代售出」？（志工席、已選走的不動）') && run({ action: 'join.preset', which: 'middle' }, '年代售出')}>一鍵：中間三區＝年代售出</button>
         </div>
         <p className="small muted" style={{ margin: '0 0 6px' }}>筆刷（先選，再到左邊座位圖按「開始設定」框選或點座位）：</p>
         <div className="brushes">
-          {(['gift', 'vol', 'era', 'sale'] as const).map((k) => (
+          {(['gift', 'vol', 'charity', 'era', 'sale'] as const).map((k) => (
             <button key={k} className={`brush${brush === k ? ' on' : ''}`} onClick={() => setBrush(k)}>
               <i style={{ background: PAINT[k][1] }} />{PAINT[k][0]}
-              <span className="c">{k === 'gift' ? cnt(j.usage.gift) : k === 'era' ? cnt(j.usage.era) : k === 'vol' ? cnt(j.usage.vol) : ''}</span>
+              <span className="c">{k === 'gift' ? cnt(j.usage.gift) : k === 'era' ? cnt(j.usage.era) : k === 'vol' ? cnt(j.usage.vol) : k === 'charity' ? `${cnt(j.usage.charity, true)}／${cnt(j.usage.charity)}` : ''}</span>
             </button>
           ))}
         </div>

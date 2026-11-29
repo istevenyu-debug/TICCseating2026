@@ -100,22 +100,30 @@ export const USAGE_VOL = 'join-vol';
 /** 揪團贈席只能在三樓兩側斜區（左2、右2） */
 export const GIFT_BLOCKS = ['L2', 'R2'];
 
+/** 確保有「保留：公益」用途（同 charity.ts 的 charityUsage；不 import 是為了避免循環引用） */
+async function charityUsageId(db: Db, eventId: number) {
+  const [u] = await db.select().from(t.seatUsage).where(and(eq(t.seatUsage.eventId, eventId), eq(t.seatUsage.code, 'hold-charity')));
+  if (u) return u.id;
+  const [n] = await db.insert(t.seatUsage).values({ eventId, code: 'hold-charity', name: '保留：公益', sellable: false }).returning();
+  return n.id;
+}
+
 /** 確保有「揪團贈席」「年代售出」兩種用途（都不開放販售） */
 export async function joinUsages(db: Db, eventId: number) {
   const have = await db.select().from(t.seatUsage).where(and(eq(t.seatUsage.eventId, eventId), inArray(t.seatUsage.code, [USAGE_GIFT, USAGE_ERA, USAGE_VOL])));
   const want = [{ code: USAGE_GIFT, name: '揪團贈席' }, { code: USAGE_ERA, name: '年代售出' }, { code: USAGE_VOL, name: '志工席' }].filter((u) => !have.some((h) => h.code === u.code));
   if (want.length) have.push(...await db.insert(t.seatUsage).values(want.map((u) => ({ eventId, ...u, sellable: false }))).returning());
-  return { gift: have.find((u) => u.code === USAGE_GIFT)!.id, era: have.find((u) => u.code === USAGE_ERA)!.id, vol: have.find((u) => u.code === USAGE_VOL)!.id };
+  return { gift: have.find((u) => u.code === USAGE_GIFT)!.id, era: have.find((u) => u.code === USAGE_ERA)!.id, vol: have.find((u) => u.code === USAGE_VOL)!.id, charity: await charityUsageId(db, eventId) };
 }
 
 /**
- * 後台塗三樓座位：贈席／年代售出／志工席／恢復可售。只改空位；已被選走的不動。
+ * 後台塗三樓座位：贈席／年代售出／志工席／保留：公益（11-29，公益負責人自己劃）／恢復可售。只改空位；已被選走的不動。
  * 揪團贈席只能在左2、右2（兩側斜區），塗到其他區的略過。
  */
-export async function paintFloor3(db: Db, actor: string, kind: 'gift' | 'era' | 'vol' | 'sale', seatIds: string[]) {
+export async function paintFloor3(db: Db, actor: string, kind: 'gift' | 'era' | 'vol' | 'sale' | 'charity', seatIds: string[]) {
   const ev = await ev0(db);
   const u = await joinUsages(db, ev.id);
-  let usageId = kind === 'gift' ? u.gift : kind === 'era' ? u.era : kind === 'vol' ? u.vol : 0;
+  let usageId = kind === 'gift' ? u.gift : kind === 'era' ? u.era : kind === 'vol' ? u.vol : kind === 'charity' ? u.charity : 0;
   if (kind === 'sale') {
     const [s] = await db.select().from(t.seatUsage).where(and(eq(t.seatUsage.eventId, ev.id), eq(t.seatUsage.sellable, true))).orderBy(t.seatUsage.id).limit(1);
     if (!s) throw new BookingError('INVALID', '找不到「可售」用途');

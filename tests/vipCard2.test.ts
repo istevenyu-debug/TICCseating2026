@@ -7,6 +7,7 @@ import * as t from '@/db/schema';
 import { createVip } from '@/lib/vip';
 import { ensureFloor3 } from '@/lib/floor';
 import { charityUsage } from '@/lib/charity';
+import { paintFloor3 } from '@/lib/join';
 import { ticketMail } from '@/lib/notify';
 import { createGates, scan } from '@/lib/ticket';
 import { qrSecret, qrValue } from '@/lib/qr';
@@ -63,6 +64,15 @@ describe('公益票卡連結', () => {
     // 跨頁寄不行
     expect(await msg(vipCardSend(db, vip, vt, { orderId: b.orderId }, BASE, at(2)))).toContain('找不到');
     expect(await msg(vipCardSend(db, ch, ct, { orderId: a.orderId, email: 'x@y.com' }, BASE, at(2)))).toContain('找不到');
+  });
+
+  it('十二 三樓座位用途可以塗「保留：公益」：塗了公益負責人就選得到；已劃走的不改', async () => {
+    const { ch, ct } = await setup();
+    const more = (await db.select({ id: t.venueSeat.id }).from(t.venueSeat).where(and(eq(t.venueSeat.floor, '3F'), eq(t.venueSeat.block, 'R2'))).orderBy(t.venueSeat.y, t.venueSeat.x).limit(3)).map((x) => x.id);
+    await db.update(t.eventSeat).set({ status: 'sold' }).where(eq(t.eventSeat.seatId, more[2]));
+    const r = await paintFloor3(db, '網管', 'charity', more);
+    expect([r.updated, r.skipped]).toEqual([2, 1]);
+    expect((await vipCardSeatMap(db, ch, ct, at(1))).free).toBe(6);
   });
 
   it('公益自己劃位：只能選「保留：公益」的空位（三樓）；Email 選填只存不寄', async () => {
