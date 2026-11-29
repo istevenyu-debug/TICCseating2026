@@ -523,7 +523,7 @@ function Seats({ j, act }: { j: J; act: Act }) {
     if (s.status === 'sold' && w) {
       const isVip = w.cat !== '買方';
       const noName = isVip && BLANK.test((w.name ?? '').trim());
-      return { kind: 'taken', bg: TAKEN[w.cat] ?? (isVip ? TAKEN['公益'] : TAKEN['買方']), warn: noName,
+      return { kind: 'taken', bg: k === 'vol' ? PAINT.vol[1] : TAKEN[w.cat] ?? (isVip ? TAKEN['公益'] : TAKEN['買方']), warn: noName,
         title: `${base}・已劃：${w.cat}${w.org ? `・${w.org}` : ''}・${noName ? '未填姓名' : w.name}${w.orderNo ? `・${w.orderNo}` : ''}` };
     }
     return { kind: s.status as SeatLook['kind'], bg: PAINT[k][1], ink: '#18213a', title: `${base}・已劃走` };
@@ -539,11 +539,15 @@ function Seats({ j, act }: { j: J; act: Act }) {
         onPaint={(ids) => run({ action: 'join.paint', kind: brush, seatIds: ids }, PAINT[brush][0])} />
       <div className="side"><div className="card">
         <h3 style={{ marginTop: 0 }}>三樓座位用途</h3>
-        <p className="small muted" style={{ marginTop: 0 }}>揪團贈席（粉紅）只能在<b>左2、右2</b>（兩側斜區）。中間三區（左1、中、右1，年代賣）塗「年代售出」：系統內誰都選不到。志工席：各群選不到，留給志工。<b>保留：公益</b>（綠）：公益負責人在票卡頁自己劃的座位池（數字＝空位／全部）。</p>
-        <p className="small" style={{ marginTop: 0 }}><b>已有人</b>＝原本顏色＋<b>深色框、粗字</b>，不能再改用途：粉紅＝揪團贈席已劃、綠＝公益、金＝VIP、淺藍＝一般買方；<span style={{ color: '#e8590c' }}>橘框＝VIP／公益還沒填姓名</span>。游標停在座位上看是誰。</p>
+        <p className="small muted" style={{ marginTop: 0 }}>揪團贈席（粉紅）只能在<b>左2、右2</b>（兩側斜區）。中間三區（左1、中、右1，年代賣）塗「年代售出」：系統內誰都選不到。志工席：各群選不到，留給志工。公益負責人在票卡頁可以劃：<b>左2、右2 用途是可售的空位</b>（淡藍），以及<b>保留：公益</b>（綠，數字＝空位／全部）；有人的（深框）不能劃。</p>
+        <p className="small" style={{ marginTop: 0 }}><b>已有人</b>＝原本顏色＋<b>深色框、粗字</b>，不能再改用途：粉紅＝揪團贈席已劃、綠＝公益、金＝VIP、淺藍＝一般買方、紫＝志工席位置有人（游標看是誰）；<span style={{ color: '#e8590c' }}>橘框＝VIP／公益還沒填姓名</span>。游標停在座位上看是誰。</p>
         <div className="row" style={{ gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
           <button className="btn small" onClick={() => window.confirm('左2、右2 的空位全部設為「揪團贈席」？（志工席、已選走的不動）') && run({ action: 'join.preset', which: 'side' }, '揪團贈席')}>一鍵：左2、右2＝揪團贈席</button>
           <button className="btn small" onClick={() => window.confirm('左1、中、右1 的空位全部設為「年代售出」？（志工席、已選走的不動）') && run({ action: 'join.preset', which: 'middle' }, '年代售出')}>一鍵：中間三區＝年代售出</button>
+          <button className="btn small" onClick={() => {
+            const waiting = j.slots.filter((x) => x.status === 'wait' || x.status === 'turn' || x.status === 'skip').length;
+            if (window.confirm(`左2、右2 還空著的揪團贈席（粉紅）、志工席（紫）全部改回「可售」，給公益負責人劃？（已有人的不動）${waiting ? `\n\n注意：還有 ${waiting} 個劃位序沒選位，改了他們就沒有贈席可選。` : ''}`)) run({ action: 'join.preset', which: 'sideSale' }, '恢復可售');
+          }}>一鍵：兩側空位（贈席、志工席）＝可售（給公益）</button>
         </div>
         <p className="small muted" style={{ margin: '0 0 6px' }}>筆刷（先選，再到左邊座位圖按「開始設定」框選或點座位）：</p>
         <div className="brushes">

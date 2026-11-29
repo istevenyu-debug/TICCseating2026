@@ -265,7 +265,7 @@ export default function VipCardApp({ code }: { code: string }) {
       </div>
       {map && <div style={{ width: '100%', maxWidth: 720, margin: '0 auto 12px', minWidth: 0, overflow: 'hidden' }}>
         <div className="card small" style={{ marginBottom: 8 }}>
-          <b>新增{L}座位</b>：{map.kind === 'vip' ? `可以選 VIP 排和 2 樓第 1–${map.rows} 排有顏色的空位` : `可以選「公益保留席」有顏色的空位（目前 ${map.free} 席；在座位圖兩側，請左右滑動）`}（灰色不能選）。每一席填姓名職稱（Email 選填，只存不寄）後送出，票卡會加在下方。之後要換人：在票卡下方「取消這席」再重新新增。
+          <b>新增{L}座位</b>：{map.kind === 'vip' ? `可以選 VIP 排和 2 樓第 1–${map.rows} 排有顏色的空位` : `可以選有顏色的空位：三樓兩側可售的空位、公益保留席（目前 ${map.free} 席；在座位圖兩側，請左右滑動）`}（灰色不能選）。每一席填姓名職稱（Email 選填，只存不寄）後送出，票卡會加在下方。之後要換人：在票卡下方「取消這席」再重新新增。
         </div>
         {map.floors.length > 1 && <div className="row" style={{ gap: 6, marginBottom: 8 }}>
           {map.floors.map((f) => <button key={f} className={`btn small${floor === f ? ' pri' : ''}`} onClick={() => setFloor(f)}>{f === '2M' ? '2 樓' : '3 樓'}</button>)}

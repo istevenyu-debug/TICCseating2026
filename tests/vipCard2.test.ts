@@ -7,7 +7,7 @@ import * as t from '@/db/schema';
 import { createVip } from '@/lib/vip';
 import { ensureFloor3 } from '@/lib/floor';
 import { charityUsage } from '@/lib/charity';
-import { paintFloor3 } from '@/lib/join';
+import { paintFloor3, presetFloor3 } from '@/lib/join';
 import { ticketMail } from '@/lib/notify';
 import { createGates, scan } from '@/lib/ticket';
 import { qrSecret, qrValue } from '@/lib/qr';
@@ -27,6 +27,8 @@ beforeEach(async () => {
   await seedVenue(db);
   const ev = await createEvent(db, { name: '測試', showAt: new Date('2026-12-09T19:30:00+08:00'), bankName: 'b', bankAccount: '1', accountName: 'c' });
   await ensureFloor3(db);
+  await presetFloor3(db, '網管', 'side'); // 跟正式一樣：兩側＝揪團贈席、中間＝年代售出
+  await presetFloor3(db, '網管', 'middle');
   // 三樓極左（L2）前 4 席塗成「保留：公益」
   const uid = await charityUsage(db, ev.id);
   const s3 = await db.select({ id: t.venueSeat.id }).from(t.venueSeat).where(and(eq(t.venueSeat.floor, '3F'), eq(t.venueSeat.block, 'L2'))).orderBy(t.venueSeat.y, t.venueSeat.x).limit(4);
@@ -73,6 +75,27 @@ describe('公益票卡連結', () => {
     const r = await paintFloor3(db, '網管', 'charity', more);
     expect([r.updated, r.skipped]).toEqual([2, 1]);
     expect((await vipCardSeatMap(db, ch, ct, at(1))).free).toBe(6);
+  });
+
+  it('11-29：兩側空的贈席、志工席一鍵改可售 → 公益可以劃；有人（有名字）的、中間年代區、器材位都不能劃', async () => {
+    const { ch, ct } = await setup();
+    const side = (await db.select({ id: t.venueSeat.id }).from(t.venueSeat).where(and(eq(t.venueSeat.floor, '3F'), eq(t.venueSeat.block, 'R2'))).orderBy(t.venueSeat.y, t.venueSeat.x)).map((x) => x.id);
+    await paintFloor3(db, '網管', 'vol', side.slice(0, 2)); // 志工席 2 席
+    await createVip(db, '網管', { name: '已劃的人', phone: '', email: '', seatIds: [side[1]], mode: 'none', cat: '公益' }); // 志工席上有人
+    const r = await presetFloor3(db, '網管', 'sideSale');
+    expect(r.updated).toBeGreaterThan(100);
+    const [{ code: u0 }] = await db.select({ code: t.seatUsage.code }).from(t.eventSeat).innerJoin(t.seatUsage, eq(t.seatUsage.id, t.eventSeat.usageId)).where(eq(t.eventSeat.seatId, side[0]));
+    const [{ code: u1 }] = await db.select({ code: t.seatUsage.code }).from(t.eventSeat).innerJoin(t.seatUsage, eq(t.seatUsage.id, t.eventSeat.usageId)).where(eq(t.eventSeat.seatId, side[1]));
+    expect([u0, u1]).toEqual(['sale', 'join-vol']); // 空的志工席改可售；有人的不動
+    const m = await vipCardSeatMap(db, ch, ct, at(1));
+    expect(m.free).toBe(214 - 1); // 兩側全部（含 4 席保留：公益）扣掉已有人的 1 席
+    await vipCardBook(db, ch, ct, { seats: [{ seatId: side[0], name: '丁 理事' }] }, at(2));
+    expect(await msg(vipCardBook(db, ch, ct, { seats: [{ seatId: side[1], name: '戊' }] }, at(3)))).toContain('不能選');
+    const mid = (await db.select({ id: t.venueSeat.id }).from(t.venueSeat).where(and(eq(t.venueSeat.floor, '3F'), eq(t.venueSeat.block, 'C0'))).limit(1))[0].id;
+    expect(await msg(vipCardBook(db, ch, ct, { seats: [{ seatId: mid, name: '己' }] }, at(3)))).toContain('不能選');
+    const [photo] = await db.insert(t.seatUsage).values({ eventId: (await db.select().from(t.event))[0].id, code: 'hold-photo', name: '保留：攝影', sellable: false }).returning();
+    await db.update(t.eventSeat).set({ usageId: photo.id }).where(eq(t.eventSeat.seatId, side[5]));
+    expect(await msg(vipCardBook(db, ch, ct, { seats: [{ seatId: side[5], name: '庚' }] }, at(3)))).toContain('不能選');
   });
 
   it('公益自己劃位：只能選「保留：公益」的空位（三樓）；Email 選填只存不寄', async () => {

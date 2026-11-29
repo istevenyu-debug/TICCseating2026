@@ -120,7 +120,7 @@ const action = z.discriminatedUnion('action', [
   z.object({ action: z.literal('join.unlock') }),
   z.object({ action: z.literal('join.clear'), withRegs: z.boolean().optional() }),
   z.object({ action: z.literal('join.paint'), kind: z.enum(['gift', 'era', 'vol', 'sale', 'charity']), seatIds: z.array(z.string().max(16)).min(1).max(800) }),
-  z.object({ action: z.literal('join.preset'), which: z.enum(['side', 'middle']) }),
+  z.object({ action: z.literal('join.preset'), which: z.enum(['side', 'middle', 'sideSale']) }),
   z.object({ action: z.literal('join.nextRound') }),
   z.object({ action: z.literal('join.extend'), minutes: z.number().int().min(1).max(30).optional() }),
   z.object({ action: z.literal('join.era.upload'), rows: z.array(z.unknown()).min(1).max(50000), tickets: z.array(z.unknown()).max(50000).optional() }),

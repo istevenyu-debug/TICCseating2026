@@ -140,12 +140,14 @@ export async function paintFloor3(db: Db, actor: string, kind: 'gift' | 'era' | 
 }
 
 /** 一鍵設定三樓：左2、右2 空位＝揪團贈席；左1、中、右1 空位＝年代售出。志工席、已被選走的不動 */
-export async function presetFloor3(db: Db, actor: string, which: 'side' | 'middle') {
+export async function presetFloor3(db: Db, actor: string, which: 'side' | 'middle' | 'sideSale') {
   const ev = await ev0(db);
   const u = await joinUsages(db, ev.id);
   const rows = await db.select({ id: t.eventSeat.seatId, usageId: t.eventSeat.usageId, block: t.venueSeat.block }).from(t.eventSeat)
     .innerJoin(t.venueSeat, eq(t.venueSeat.id, t.eventSeat.seatId))
     .where(and(eq(t.eventSeat.eventId, ev.id), eq(t.venueSeat.floor, '3F'), eq(t.eventSeat.status, 'free')));
+  // sideSale（11-29 使用者：志工席不留）：兩側還空著的揪團贈席、志工席改回可售，給公益負責人劃；有人的不動
+  if (which === 'sideSale') return paintFloor3(db, actor, 'sale', rows.filter((r) => (r.usageId === u.gift || r.usageId === u.vol) && GIFT_BLOCKS.includes(r.block)).map((r) => r.id));
   const ids = rows.filter((r) => r.usageId !== u.vol && (which === 'side' ? GIFT_BLOCKS.includes(r.block) : !GIFT_BLOCKS.includes(r.block))).map((r) => r.id);
   return paintFloor3(db, actor, which === 'side' ? 'gift' : 'era', ids);
 }

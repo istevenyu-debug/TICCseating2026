@@ -8,7 +8,7 @@
  * - 信裡有「確認收到」按鈕：開頁面後要再按「我收到了」才算（信箱掃毒會自動開連結，只開不算）。
  * - 姓名：空白的可以補填；已有姓名不能改，要換人＝「取消這席」（按兩次，已入場的不行；舊 QR 失效、座位釋出）再新增。
  *   同一筆的其他座位 QR 不變（先把票號固定下來）。取消不寄信。
- * - 自己劃位：VIP＝VIP 排＋2 樓第 1–12 排的空位；公益＝「保留：公益」的空位（任何樓層）。每席一筆、不寄信，Email 選填（只存不寄）。
+ * - 自己劃位：VIP＝VIP 排＋2 樓第 1–12 排的空位；公益＝「保留：公益」的空位（任何樓層）＋三樓兩側可售的空位（11-29）。每席一筆、不寄信，Email 選填（只存不寄）。
  * - 劃位、取消、補填、寄出、確認收到都留紀錄（後台 log，頁面「紀錄」）。
  * 設定存 app_setting `vipcard`（VIP）、`vipcard.charity`（公益）。
  */
@@ -21,6 +21,7 @@ import { BookingError } from './booking';
 import { qrSecret, qrValue } from './qr';
 import { cancelVip, createVip, setVipMode, type VipMode } from './vip';
 import { seatLabel } from './layout';
+import { isGearUsage } from './gear';
 import type { ViewSeatStatus } from './booking';
 
 export type VcKind = 'vip' | 'charity';
@@ -387,17 +388,25 @@ export async function vipCardCancel(db: Db, code: string, token: VcAuth, v: { or
 async function selfSeats(db: Db, eventId: number, kind: VcKind) {
   const rows = await db.select({
     id: t.venueSeat.id, x: t.venueSeat.x, y: t.venueSeat.y, rowNo: t.venueSeat.rowNo, code: t.venueSeat.code, seatNo: t.venueSeat.seatNo, seatType: t.venueSeat.seatType, floor: t.venueSeat.floor,
-    zoneId: t.eventSeat.zoneId, status: t.eventSeat.status, sellable: t.seatUsage.sellable, usage: t.seatUsage.code,
+    zoneId: t.eventSeat.zoneId, status: t.eventSeat.status, sellable: t.seatUsage.sellable, usage: t.seatUsage.code, usageName: t.seatUsage.name, block: t.venueSeat.block,
   }).from(t.eventSeat).innerJoin(t.venueSeat, eq(t.venueSeat.id, t.eventSeat.seatId)).innerJoin(t.seatUsage, eq(t.seatUsage.id, t.eventSeat.usageId))
     .where(kind === 'vip' ? and(eq(t.eventSeat.eventId, eventId), eq(t.venueSeat.floor, '2M')) : eq(t.eventSeat.eventId, eventId));
   if (kind === 'vip') return rows;
-  const floors = new Set(rows.filter((s) => s.usage === CHARITY_USAGE).map((s) => s.floor));
+  const floors = new Set(rows.filter(charityPool).map((s) => s.floor));
   return rows.filter((s) => floors.has(s.floor));
 }
 type SelfSeat = Awaited<ReturnType<typeof selfSeats>>[number];
+/**
+ * 公益可以劃的座位池（11-29 使用者：比較單純）：「保留：公益」＋三樓兩側（左2、右2）用途是可售的座位。
+ * 有人（有名字）的不能劃＝看 status；中間三區（年代）一定鎖住；器材位不行。
+ */
+function charityPool(s: { usage: string; usageName: string; sellable: boolean; floor: string; block: string }) {
+  if (isGearUsage({ code: s.usage, name: s.usageName })) return false;
+  return s.usage === CHARITY_USAGE || (s.floor === '3F' && ['L2', 'R2'].includes(s.block) && s.sellable);
+}
 const inRange = (kind: VcKind, s: SelfSeat, vipInstalled: boolean) => kind === 'charity' ? s.seatType !== 'vip' || vipInstalled
   : (s.seatType === 'vip' ? vipInstalled : s.seatType !== 'wheelchair' && s.rowNo != null && s.rowNo >= 1 && s.rowNo <= VIP_SELF_ROWS);
-const canTake = (kind: VcKind, s: SelfSeat) => s.status === 'free' && (kind === 'charity' ? s.usage === CHARITY_USAGE
+const canTake = (kind: VcKind, s: SelfSeat) => s.status === 'free' && (kind === 'charity' ? charityPool(s)
   : !['join-gift', 'era-sold'].includes(s.usage) && (s.sellable || s.seatType === 'vip'));
 
 export async function vipCardSeatMap(db: Db, code: string, token: VcAuth, now = new Date()) {
@@ -431,7 +440,7 @@ export async function vipCardBook(db: Db, code: string, token: VcAuth, v: { seat
   if (badMail) throw new BookingError('INVALID', `${badMail.name} 的 Email 格式不對`);
   const all = await selfSeats(db, ev.id, l.k);
   const pick = list.map((x) => all.find((s) => s.id === x.seatId));
-  if (pick.some((s) => !s || !inRange(l.k, s, ev.vipInstalled))) throw new BookingError('INVALID', l.k === 'vip' ? `只能選 VIP 排和 2 樓第 1–${VIP_SELF_ROWS} 排的座位` : '只能選「保留：公益」的座位');
+  if (pick.some((s) => !s || !inRange(l.k, s, ev.vipInstalled))) throw new BookingError('INVALID', l.k === 'vip' ? `只能選 VIP 排和 2 樓第 1–${VIP_SELF_ROWS} 排的座位` : '只能選三樓兩側可售的空位，或「保留：公益」的座位');
   const taken = pick.filter((s) => !canTake(l.k, s!));
   if (taken.length) throw new BookingError('SEAT_TAKEN', `${taken.map((s) => seatLabel(s!)).join('、')} 已經不能選了，請重新選。`, taken.map((s) => s!.id));
   const org = (v.org ?? '').trim().slice(0, 60);
