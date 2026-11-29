@@ -55,7 +55,7 @@ export const PRACTICE_ITEMS: PracticeItem[] = [
   { id: '2-2', page: 2, title: '已經在別的門入場', qr: 'TICCPRAC|2-2', see: '紅色：已入場過・4F右-A・25 分鐘前', todo: '「請稍等，我們幫您確認」→ 請到旁邊交給 B', tone: 'bad', note: '正確！別的門、很久以前入場：請到旁邊交給 B' },
   { id: '2-3', page: 2, title: '已取消的票', qr: 'TICCPRAC|2-3', see: '紅色：此訂單已取消', todo: '「麻煩您到旁邊，我們幫您查」→ 交給 B', tone: 'bad', note: '正確！已取消的票：請到旁邊交給 B' },
   { id: '2-4', page: 2, title: '年代轉贈還沒接收', qr: 'TICCPRAC|2-4', see: '紅色：轉贈尚未接收', todo: '請對方在年代 App 按「接收票券」，再掃一次', tone: 'bad', note: '正確！請對方在年代 App 按接收，再掃一次' },
-  { id: '3-1', page: 3, title: 'QR 掃不到（太小、模糊、螢幕裂）', qr: 'TICCPRAC|3-1', tiny: true, serial: 'P-0031', see: '掃不到', todo: '在上方框「手動輸入序號」打 P-0031 → 確認', tone: 'ok', note: '正確！掃不到就打 QR 下面的序號' },
+  { id: '3-1', page: 3, title: 'QR 掃不到（太小、模糊、螢幕裂）', qr: 'TICCPRAC|3-1', tiny: true, serial: 'P-0031', see: '掃不到', todo: '在「手動輸入序號」框（搜尋框下面）打 P-0031 → 按「入場」', tone: 'ok', note: '正確！掃不到就打 QR 下面的序號' },
   { id: '3-2', page: 3, title: '沒帶票、手機沒電', card: 'no-ticket', search: PRACTICE_NAME, serial: 'P-0032', see: '搜尋框打「練習生」→ 找到 2 樓 第 8 排 1 號', todo: '核對姓名 → 按「入場」→ 戴手環', tone: 'ok', note: '正確！沒帶票就搜尋姓名或手機' },
 ];
 export const PRACTICE_IDS = PRACTICE_ITEMS.map((x) => x.id);

@@ -237,10 +237,6 @@ export default function ScanApp({ token }: { token: string }) {
       </div>
 
       <section className="scan-tools">
-        <form onSubmit={(e) => { e.preventDefault(); if (serial.trim()) { submit({ serial: serial.trim() }); setSerial(''); } }} className="scan-row">
-          <input value={serial} onChange={(e) => setSerial(e.target.value.toUpperCase())} placeholder="手動輸入序號，例 T1-00001-01" aria-label="手動輸入序號" autoCapitalize="characters" />
-          <button className="scan-btn small" disabled={!serial.trim()}>入場</button>
-        </form>
         <form onSubmit={async (e) => {
           e.preventDefault();
           const r = await call<{ results: Found[] }>(`${url}?q=${encodeURIComponent(q.trim())}`);
@@ -261,6 +257,10 @@ export default function ScanApp({ token }: { token: string }) {
             )) : <div className="scan-sub">{/^\s*\d{1,2}\s*[-排\s]\s*\d{1,3}/.test(q) ? '這個座位不是紙本贈席：若是年代票，請直接掃 QR' : '查無資料'}</div>}
           </div>
         )}
+        <form onSubmit={(e) => { e.preventDefault(); if (serial.trim()) { submit({ serial: serial.trim() }); setSerial(''); } }} className="scan-row">
+          <input value={serial} onChange={(e) => setSerial(e.target.value.toUpperCase())} placeholder="手動輸入序號，例 T1-00001-01" aria-label="手動輸入序號" autoCapitalize="characters" />
+          <button className="scan-btn small" disabled={!serial.trim()}>入場</button>
+        </form>
         <div className="scan-row" style={{ alignItems: 'center' }}>
           <button className="scan-btn small ghost" onClick={() => { setHelpOpen(!helpOpen); setHelpMsg(''); }}>{helpOpen ? '關閉' : '求助負責人'}</button>
           {(info.helps ?? [])[0] && <span className="scan-sub">最近一次：{info.helps![0].label}・{info.helps![0].status === 'done' ? '已處理' : info.helps![0].status === 'doing' ? '處理中' : '已送出'}</span>}
