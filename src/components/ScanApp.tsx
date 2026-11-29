@@ -7,7 +7,7 @@ type Info = Cnt & { gate: string; event: string; showAt: string; safeMode?: bool
 type Ok = { result: 'ok'; serial: string; label: string; code: string; zoneName: string; side: string; holderName: string; holderId4: string; orderNo: string; manual: boolean; isEra?: true; eraPaper?: true; giftPaper?: true };
 type Used = { result: 'used'; serial: string; label: string; holderName: string; at: string; gate: string; isEra?: true };
 type Bad = { result: 'invalid'; reason: string };
-type Res = (Ok | Used | Bad) & Cnt;
+type Res = (Ok | Used | Bad) & Cnt & { pItem?: string; pNote?: string };
 type Found = { serial: string; label: string; holderName: string; holderId4: string; entered: string | null; paper?: number; note?: string };
 const when = (iso: string) => new Date(iso).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
 
@@ -53,6 +53,9 @@ export default function ScanApp({ token }: { token: string }) {
   const busy = useRef(false);
   const last = useRef({ text: '', at: 0 });
   const hold = useRef(0); // 顯示結果期間暫停掃描
+  const [resetSure, setResetSure] = useState(false);
+  const [notice, setNotice] = useState('');
+  const post = (body: unknown) => call<unknown>(url, body);
 
   const load = useCallback(async () => {
     const r = await call<Info>(url);
@@ -131,7 +134,16 @@ export default function ScanApp({ token }: { token: string }) {
   return (
     <main className="scan">
       {info.safeMode && <div style={{ background: '#b42318', color: '#fff', padding: '6px 16px', fontSize: 14 }}>⚠ 測試機：這裡的入場紀錄不算正式</div>}
-      {info.practice && <div style={{ background: '#fdd835', color: '#3d2c00', padding: '6px 16px', fontSize: 14 }}>練習中，不算入場・{info.liveAt ? when(info.liveAt) : ''} 起正式驗票</div>}
+      {info.practice && <div style={{ background: '#fdd835', color: '#3d2c00', padding: '6px 16px', fontSize: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+        <span>練習中，不算入場・{info.liveAt ? when(info.liveAt) : ''} 起正式驗票</span>
+        <button style={{ background: 'none', border: '1px solid #3d2c00', borderRadius: 6, padding: '2px 8px', color: '#3d2c00', fontSize: 13 }} onClick={async () => {
+          if (!resetSure) { setResetSure(true); setTimeout(() => setResetSure(false), 4000); return; }
+          setResetSure(false);
+          const r = await post({ resetPractice: true });
+          if (r.ok) { setRes(null); last.current = { text: '', at: 0 }; setInfo((p) => (p ? { ...p, prac: 0 } : p)); setNotice(`已清除這支手機的練習紀錄（${(r.data as { count: number }).count} 筆），可以從頭練習。`); }
+        }}>{resetSure ? '確定清除？' : '重新練習'}</button>
+      </div>}
+      {notice && <div style={{ background: '#e3f3ec', color: '#0f6e56', padding: '6px 16px', fontSize: 14 }} onClick={() => setNotice('')}>{notice}</div>}
       <header className="scan-head">
         <div><b>驗票・{info.gate}</b><div className="scan-sub">{info.event}</div></div>
         {info.practice
@@ -150,7 +162,8 @@ export default function ScanApp({ token }: { token: string }) {
         )}
         {res && (
           <div className={`scan-result ${kind === 'ok' ? 'good' : 'bad'}`} role="status" onClick={() => { setRes(null); hold.current = 0; }}>
-            {res.practice && <div className="scan-sub" style={{ background: '#fdd835', color: '#3d2c00', borderRadius: 6, padding: '2px 8px', marginBottom: 6 }}>練習，不算入場</div>}
+            {res.practice && <div className="scan-sub" style={{ background: '#fdd835', color: '#3d2c00', borderRadius: 6, padding: '2px 8px', marginBottom: 6 }}>{res.pItem ? `練習 ${res.pItem}` : '練習（真的票），不算入場'}</div>}
+            {res.pNote && <div style={{ background: '#ffffff', color: '#1f2a44', borderRadius: 8, padding: '8px 10px', margin: '8px 0', fontSize: 16, fontWeight: 700 }}>{res.pNote}</div>}
             {res.result === 'ok' && res.isEra && <>
               <div className="scan-big">✓ {res.eraPaper ? '年代紙本票' : '年代票'}</div>
               <div className="scan-holder">{res.eraPaper ? '請看票上印的座位' : '請看對方手機上的座位'}</div>
@@ -171,8 +184,8 @@ export default function ScanApp({ token }: { token: string }) {
             {res.result === 'ok' && !res.isEra && !res.giftPaper && <>
               <div className="scan-big">✓ 可入場</div>
               <div className="scan-seat">{res.label}</div>
-              <div>{res.zoneName}・{res.code}{res.side ? `・${res.side}` : ''}</div>
-              <div className="scan-holder">持票人 <b>{res.holderName}</b>　證 <b>{res.holderId4}</b></div>
+              <div>{[res.zoneName, res.code, res.side].filter(Boolean).join('・')}</div>
+              <div className="scan-holder">持票人 <b>{res.holderName}</b>{res.holderId4 && <>　證 <b>{res.holderId4}</b></>}</div>
               <div className="scan-sub">請核對持票人姓名{res.manual ? '・手動入場' : ''}</div>
             </>}
             {res.result === 'used' && !res.isEra && <>

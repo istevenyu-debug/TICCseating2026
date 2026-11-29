@@ -292,6 +292,8 @@ export const checkinPractice = pgTable('checkin_practice', {
   reason: text('reason').notNull().default(''),
   raw: text('raw').notNull().default(''),
   manual: boolean('manual').notNull().default(false),
+  item: text('item').notNull().default(''), // 練習單題號（1-1…3-2）；空白＝真的票
+  label: text('label').notNull().default(''), // 給負責人看：座位、持票人、票種
   at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({ key: uniqueIndex('checkin_practice_key_idx').on(t.eventId, t.key) }));
 

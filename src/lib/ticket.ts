@@ -12,7 +12,7 @@ import { ticketData } from './admin';
 
 import { qrSecret, readQr } from './qr';
 import { findGiftTicket, giftCheckRows, giftPaperSerial, isGiftPaperSerial, isGiftSerial } from './joinGift';
-import { PRACTICE_QR, PRACTICE_SEAT, isPracticeQr, isPracticeSerial, liveAt, practiceHere } from './practice';
+import { PRACTICE_ITEMS, PRACTICE_NAME, PRACTICE_SEAT, type PracticeId, isPracticeQr, isPracticeSerial, liveAt, practiceHere, practiceIdOf, resetPracticeGate } from './practice';
 import { ERA_SEAT, eraSerial, parseEraQr } from './eraQr';
 import { isSafeMode } from './safeMode';
 export { qrSecret, qrValue, readQr } from './qr';
@@ -107,10 +107,12 @@ export async function gateInfo(db: Db, token: string, now = new Date()) {
   return { gate: g.name, event: ev.name, showAt: ev.showAt.toISOString(), safeMode: isSafeMode(), ...(await counts(db, ev.id, g.id, now)) };
 }
 
-export type ScanResult =
+/** 練習單的題目：pItem＝題號、pNote＝做對時的說明 */
+type PracticeTag = { pItem?: string; pNote?: string };
+export type ScanResult = PracticeTag & (
   | { result: 'ok'; serial: string; label: string; code: string; zoneName: string; side: string; holderName: string; holderId4: string; orderNo: string; manual: boolean; isEra?: true; eraPaper?: true; giftPaper?: true }
   | { result: 'used'; serial: string; label: string; holderName: string; at: string; gate: string; isEra?: true }
-  | { result: 'invalid'; reason: string };
+  | { result: 'invalid'; reason: string });
 
 const pad3 = (n: number) => String(n).padStart(3, '0');
 
@@ -125,12 +127,18 @@ export async function scan(db: Db, token: string, input: { qr?: string; serial?:
   const manual = !input.qr;
   const raw = (input.qr ?? input.serial ?? (input.paper !== undefined ? `紙本贈席 ${input.paper}` : '')).slice(0, 200);
   let kind = '';
+  let item = ''; // 練習單題號
+  let label = ''; // 給負責人看：座位、持票人
   const done = async (r: ScanResult) => {
     // 練習時無效的掃描也記下來（看年代紙本格式、志工練了什麼）
     if (practice && r.result === 'invalid') {
-      await db.insert(t.checkinPractice).values({ eventId: g.eventId, gateId: g.id, key: null, kind, result: 'invalid', reason: r.reason, raw, manual, at: now });
+      await db.insert(t.checkinPractice).values({ eventId: g.eventId, gateId: g.id, key: null, kind, item, label: label || raw, result: 'invalid', reason: r.reason, raw, manual, at: now });
     }
     return { ...r, ...(await counts(db, g.eventId, g.id, now)) };
+  };
+  /** 練習時「已入場過」的劇本題也記一筆 */
+  const logUsed = async (serial: string) => {
+    if (practice) await db.insert(t.checkinPractice).values({ eventId: g.eventId, gateId: g.id, key: null, serial, kind, item, label, result: 'used', raw, manual, at: now });
   };
   /** 入場（或練習入場）：同一張票只能一次；回傳之前那次的時間、門口 */
   const record = async (serial: string, orderId: number, seatId: string): Promise<{ fresh: true } | { fresh: false; at: string; gate: string }> => {
@@ -142,18 +150,24 @@ export async function scan(db: Db, token: string, input: { qr?: string; serial?:
       return { fresh: false, at: prev.at.toISOString(), gate: pg?.name ?? '後台' };
     }
     const key = `${g.id}|${serial}`;
-    const ins = await db.insert(t.checkinPractice).values({ eventId: g.eventId, gateId: g.id, key, serial, kind, result: 'ok', raw, manual, at: now }).onConflictDoNothing().returning();
+    const ins = await db.insert(t.checkinPractice).values({ eventId: g.eventId, gateId: g.id, key, serial, kind, item, label, result: 'ok', raw, manual, at: now }).onConflictDoNothing().returning();
     if (ins.length) return { fresh: true };
     const [prev] = await db.select().from(t.checkinPractice).where(and(eq(t.checkinPractice.eventId, g.eventId), eq(t.checkinPractice.key, key)));
-    await db.insert(t.checkinPractice).values({ eventId: g.eventId, gateId: g.id, key: null, serial, kind, result: 'used', raw, manual, at: now });
+    await db.insert(t.checkinPractice).values({ eventId: g.eventId, gateId: g.id, key: null, serial, kind, item, label, result: 'used', raw, manual, at: now });
     return { fresh: false, at: prev.at.toISOString(), gate: `${g.name}（練習）` };
   };
 
-  // 練習單上的特例練習票：正式時間後一律無效
+  // 練習單上的練習票：正式時間後一律無效
   if ((input.qr && isPracticeQr(input.qr)) || (input.serial && isPracticeSerial(input.serial)) || input.paper === -1) {
-    kind = '練習票';
+    kind = '練習單';
     if (!practice) return done({ result: 'invalid', reason: '練習票，不可入場。這是驗票練習單上的票，請對方出示真正的票。' });
-    return done(await practiceTicket(input, record));
+    const id = practiceIdOf(input);
+    if (!id) return done({ result: 'invalid', reason: '這是舊版練習單的票，請重新整理練習單網頁。' });
+    item = id;
+    const r = await practiceTicket(id, g.name, now, record, logUsed, (l) => { label = l; });
+    const it = PRACTICE_ITEMS.find((x) => x.id === id)!;
+    const again = r.result === 'used' && !id.startsWith('2-');
+    return done({ ...r, pItem: id, pNote: again ? '這題剛剛做過了（同一張再掃＝已入場過）。想重做請按上方「重新練習」。' : it.note });
   }
 
   // 揪團贈席拿年代紙本（貴賓券）：搜排號後按「紙本入場」
@@ -163,10 +177,11 @@ export async function scan(db: Db, token: string, input: { qr?: string; serial?:
     if (!row) return done({ result: 'invalid', reason: '找不到這個贈席，請重新搜尋。' });
     if (row.serial) return done({ result: 'invalid', reason: `這席（${row.label}）選了 QR 電子票，請對方出示 QR；沒有 QR 時請搜尋姓名入場。` });
     const serial = giftPaperSerial(row.no);
-    const label = `三樓 ${row.label}`;
+    const label2 = `三樓 ${row.label}`;
+    label = `${label2}・${row.group}`;
     const r = await record(serial, 0, row.seatId);
-    if (!r.fresh) return done({ result: 'used', serial, label, holderName: row.group, at: r.at, gate: r.gate });
-    return done({ result: 'ok', serial, label, code: row.code, zoneName: '揪團贈席・紙本', side: '', holderName: row.group, holderId4: '', orderNo: `劃位序 ${row.no}`, manual: true, giftPaper: true });
+    if (!r.fresh) return done({ result: 'used', serial, label: label2, holderName: row.group, at: r.at, gate: r.gate });
+    return done({ result: 'ok', serial, label: label2, code: row.code, zoneName: '揪團贈席・紙本', side: '', holderName: row.group, holderId4: '', orderNo: `劃位序 ${row.no}`, manual: true, giftPaper: true });
   }
 
   let serial: string;
@@ -176,10 +191,11 @@ export async function scan(db: Db, token: string, input: { qr?: string; serial?:
   if (era?.kind === 'era') {
     kind = era.paper ? '年代紙本' : '年代';
     serial = eraSerial(era.id);
-    const label = era.paper ? '年代紙本票' : '年代票';
+    const eLabel = era.paper ? '年代紙本票' : '年代票';
+    label = `${eLabel} ${era.id}`;
     const r = await record(serial, 0, ERA_SEAT);
-    if (!r.fresh) return done({ result: 'used', serial, label, holderName: '', at: r.at, gate: r.gate, isEra: true });
-    return done({ result: 'ok', serial, label, code: '', zoneName: '', side: '', holderName: '', holderId4: '', orderNo: '', manual: false, isEra: true, ...(era.paper ? { eraPaper: true as const } : {}) });
+    if (!r.fresh) return done({ result: 'used', serial, label: eLabel, holderName: '', at: r.at, gate: r.gate, isEra: true });
+    return done({ result: 'ok', serial, label: eLabel, code: '', zoneName: '', side: '', holderName: '', holderId4: '', orderNo: '', manual: false, isEra: true, ...(era.paper ? { eraPaper: true as const } : {}) });
   }
   if (input.qr) {
     const q = readQr(await qrSecret(db), input.qr);
@@ -194,16 +210,18 @@ export async function scan(db: Db, token: string, input: { qr?: string; serial?:
     kind = '贈席 QR';
     const { ticket: gt, reason } = await findGiftTicket(db, g.eventId, serial, now);
     if (!gt) return done({ result: 'invalid', reason });
-    const label = `三樓 ${gt.label}`;
+    const gLabel = `三樓 ${gt.label}`;
+    label = `${gLabel}・${gt.holderName}`;
     const r = await record(serial, 0, gt.seatId);
-    if (!r.fresh) return done({ result: 'used', serial, label, holderName: gt.holderName, at: r.at, gate: r.gate });
-    return done({ result: 'ok', serial, label, code: gt.code, zoneName: gt.zoneName, side: gt.side, holderName: gt.holderName, holderId4: '', orderNo: `${gt.group}・劃位序 ${gt.no}`, manual });
+    if (!r.fresh) return done({ result: 'used', serial, label: gLabel, holderName: gt.holderName, at: r.at, gate: r.gate });
+    return done({ result: 'ok', serial, label: gLabel, code: gt.code, zoneName: gt.zoneName, side: gt.side, holderName: gt.holderName, holderId4: '', orderNo: `${gt.group}・劃位序 ${gt.no}`, manual });
   }
   kind = '我們的票';
   const { ticket, order } = await findTicket(db, serial);
   if (!ticket) {
     return done({ result: 'invalid', reason: !order ? '查無此票' : order.status === 'pending' ? '尚未確認劃位，不能入場' : '此訂單已取消，票券無效' });
   }
+  label = `${ticket.label}・${ticket.holderName}`;
   const r = await record(serial, ticket.orderId, ticket.seatId);
   if (!r.fresh) return done({ result: 'used', serial, label: ticket.label, holderName: ticket.holderName, at: r.at, gate: r.gate });
   return done({
@@ -214,38 +232,54 @@ export async function scan(db: Db, token: string, input: { qr?: string; serial?:
 
 type Rec = (serial: string, orderId: number, seatId: string) => Promise<{ fresh: true } | { fresh: false; at: string; gate: string }>;
 
-/** 特例練習票（只在練習時間內） */
-async function practiceTicket(input: { qr?: string; serial?: string; paper?: number }, record: Rec): Promise<ScanResult> {
-  const q = (input.qr ?? '').trim().toUpperCase();
-  const base = { code: '', side: '', holderId4: '', orderNo: '', manual: !input.qr };
-  if (input.paper === -1) {
-    const r = await record('JGP-PRAC', 0, 'PRAC');
-    if (!r.fresh) return { result: 'used', serial: 'JGP-PRAC', label: PRACTICE_SEAT.label, holderName: PRACTICE_SEAT.group, at: r.at, gate: r.gate };
-    return { result: 'ok', serial: 'JGP-PRAC', label: PRACTICE_SEAT.label, zoneName: '揪團贈席・紙本（練習）', holderName: PRACTICE_SEAT.group, ...base, manual: true, giftPaper: true };
+/** 練習單題目的劇本（只在練習時間內） */
+async function practiceTicket(id: PracticeId, gateName: string, now: Date, record: Rec, logUsed: (serial: string) => Promise<void>, setLabel: (l: string) => void): Promise<ScanResult> {
+  const ours = async (serial: string, seat: string, holder: string, manual: boolean): Promise<ScanResult> => {
+    setLabel(`${seat}・${holder}`);
+    const r = await record(serial, 0, 'PRAC');
+    if (!r.fresh) return { result: 'used', serial, label: seat, holderName: holder, at: r.at, gate: r.gate };
+    return { result: 'ok', serial, label: seat, code: '', zoneName: '練習票', side: '', holderName: holder, holderId4: '', orderNo: '', manual };
+  };
+  const era = async (paper: boolean): Promise<ScanResult> => {
+    const serial = paper ? 'ERA:PRAC-1-3' : 'ERA:PRAC-1-2';
+    const label = paper ? '年代紙本票' : '年代票';
+    setLabel(`${label}（練習）`);
+    const r = await record(serial, 0, ERA_SEAT);
+    if (!r.fresh) return { result: 'used', serial, label, holderName: '', at: r.at, gate: r.gate, isEra: true };
+    return { result: 'ok', serial, label, code: '', zoneName: '', side: '', holderName: '', holderId4: '', orderNo: '', manual: false, isEra: true, ...(paper ? { eraPaper: true as const } : {}) };
+  };
+  switch (id) {
+    case '1-1': return ours('PRAC-1-1', '2 樓 第 5 排 12 號', PRACTICE_NAME, false);
+    case '1-2': return era(false);
+    case '1-3': return era(true);
+    case '1-4': {
+      setLabel(`${PRACTICE_SEAT.label}・${PRACTICE_SEAT.group}`);
+      const r = await record('JGP-PRAC', 0, 'PRAC');
+      if (!r.fresh) return { result: 'used', serial: 'JGP-PRAC', label: PRACTICE_SEAT.label, holderName: PRACTICE_SEAT.group, at: r.at, gate: r.gate };
+      return { result: 'ok', serial: 'JGP-PRAC', label: PRACTICE_SEAT.label, code: '', zoneName: '揪團贈席・紙本', side: '', holderName: PRACTICE_SEAT.group, holderId4: '', orderNo: '', manual: true, giftPaper: true };
+    }
+    case '2-1': {
+      setLabel('2 樓 第 6 排 8 號・練習生');
+      await logUsed('PRAC-2-1');
+      return { result: 'used', serial: 'PRAC-2-1', label: '2 樓 第 6 排 8 號', holderName: PRACTICE_NAME, at: new Date(now.getTime() - 20_000).toISOString(), gate: gateName };
+    }
+    case '2-2': {
+      setLabel('2 樓 第 6 排 9 號・練習生');
+      await logUsed('PRAC-2-2');
+      return { result: 'used', serial: 'PRAC-2-2', label: '2 樓 第 6 排 9 號', holderName: PRACTICE_NAME, at: new Date(now.getTime() - 25 * 60_000).toISOString(), gate: '4F右-A' };
+    }
+    case '2-3': setLabel('已取消的票'); return { result: 'invalid', reason: '此訂單已取消，票券無效' };
+    case '2-4': setLabel('年代轉贈待接收'); return { result: 'invalid', reason: '年代票：轉贈尚未接收。請收票的人先在年代 App 按「接收票券」，再出示 QR。' };
+    case '3-1': return ours('PRAC-3-1', '2 樓 第 7 排 3 號', PRACTICE_NAME, true);
+    case '3-2': return ours('PRAC-3-2', '2 樓 第 8 排 1 號', PRACTICE_NAME, true);
   }
-  if (q === PRACTICE_QR.ok || isPracticeSerial(input.serial ?? '')) {
-    const r = await record('PRAC-OK', 0, 'PRAC');
-    if (!r.fresh) return { result: 'used', serial: 'PRAC-OK', label: '2 樓 第 5 排 12 號（練習）', holderName: '練習生', at: r.at, gate: r.gate };
-    return { result: 'ok', serial: 'PRAC-OK', label: '2 樓 第 5 排 12 號（練習）', zoneName: '練習票', holderName: '練習生', ...base, holderId4: '1234' };
-  }
-  if (q === PRACTICE_QR.used) {
-    return { result: 'used', serial: 'PRAC-USED', label: '2 樓 第 6 排 8 號（練習）', holderName: '練習生', at: new Date(Date.now() - 12 * 60_000).toISOString(), gate: '4F左-A（練習）' };
-  }
-  if (q === PRACTICE_QR.cancel) return { result: 'invalid', reason: '此訂單已取消，票券無效（練習）' };
-  if (q === PRACTICE_QR.vip) {
-    const r = await record('PRAC-VIP', 0, 'PRAC');
-    if (!r.fresh) return { result: 'used', serial: 'PRAC-VIP', label: 'VIP 排 8 號（練習）', holderName: '練習貴賓', at: r.at, gate: r.gate };
-    return { result: 'ok', serial: 'PRAC-VIP', label: 'VIP 排 8 號（練習）', zoneName: 'VIP', holderName: '練習貴賓', ...base };
-  }
-  if (q === PRACTICE_QR.era || q === PRACTICE_QR.eraPaper) {
-    const paper = q === PRACTICE_QR.eraPaper;
-    const s = paper ? 'ERA:PRAC-P' : 'ERA:PRAC';
-    const label = paper ? '年代紙本票（練習）' : '年代票（練習）';
-    const r = await record(s, 0, ERA_SEAT);
-    if (!r.fresh) return { result: 'used', serial: s, label, holderName: '', at: r.at, gate: r.gate, isEra: true };
-    return { result: 'ok', serial: s, label, zoneName: '', holderName: '', ...base, isEra: true, ...(paper ? { eraPaper: true as const } : {}) };
-  }
-  return { result: 'invalid', reason: '不是本活動的入場 QR code（練習）' };
+}
+
+/** 驗票頁「重新練習」：只在練習時間、只清這條連結的練習紀錄 */
+export async function resetPractice(db: Db, token: string, now = new Date()) {
+  const g = await gateByToken(db, token);
+  if (now >= (await liveAt(db))) throw new BookingError('INVALID', '已經是正式驗票時間，不能重新練習。');
+  return resetPracticeGate(db, g.eventId, g.id);
 }
 
 /** 驗票頁搜尋結果：paper＝紙本贈席（劃位序，-1 是練習座位），按「紙本入場」 */
@@ -283,6 +317,9 @@ export async function searchTickets(db: Db, token: string, q: string, now = new 
       giftOut.unshift({ serial: 'JGP-PRAC', label: PRACTICE_SEAT.label, holderName: PRACTICE_SEAT.group, holderId4: '', entered: null, paper: -1, note: '紙本贈席・貴賓券（練習）' });
     }
     return giftOut;
+  }
+  if (practice && PRACTICE_NAME.includes(k)) {
+    giftOut.unshift({ serial: 'P-0032', label: '2 樓 第 8 排 1 號（練習）', holderName: PRACTICE_NAME, holderId4: '', entered: null, note: '練習 3-2：核對姓名後按「入場」' });
   }
   const hit = await db.selectDistinct({ id: t.orders.id }).from(t.orders)
     .innerJoin(t.orderSeat, eq(t.orderSeat.orderId, t.orders.id))

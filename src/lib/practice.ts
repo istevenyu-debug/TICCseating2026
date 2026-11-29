@@ -32,25 +32,44 @@ export async function setLiveAt(db: Db, actor: string, iso: string) {
   return { liveAt: d.toISOString() };
 }
 
-/* ---------- 特例練習票 ---------- */
+/* ---------- 練習單（11-29 改版：在家開電腦、用手機掃；一頁 4 題） ---------- */
 
-/** 練習單上的 QR 內容（印在 /crew/practice），正式時間後掃到一律「練習票，不可入場」 */
-export const PRACTICE_QR = {
-  ok: 'TICCPRAC|OK',
-  used: 'TICCPRAC|USED',
-  cancel: 'TICCPRAC|CANCEL',
-  vip: 'TICCPRAC|VIP',
-  era: 'PRAC0000000001-29120000027',
-  eraPaper: 'PRAC00000000002',
-  pending: '轉贈待接收',
-  invalid: 'HELLO-PRACTICE-0000',
-} as const;
-export const PRACTICE_SERIAL = 'P-0001';
-/** 練習用的紙本贈席座位：搜尋 99-1 */
-export const PRACTICE_SEAT = { row: 99, seat: 1, label: '三樓 99 排 1 號（練習座位）', group: '練習群', holderName: '練習生' };
+export type PracticeId = '1-1' | '1-2' | '1-3' | '1-4' | '2-1' | '2-2' | '2-3' | '2-4' | '3-1' | '3-2';
+export type PracticeItem = {
+  id: PracticeId; page: 1 | 2 | 3; title: string;
+  qr?: string; tiny?: true; serial?: string; search?: string; card?: 'vip-paper' | 'no-ticket';
+  see: string; todo: string; tone: 'ok' | 'bad';
+  /** 掃完結果畫面上的說明（做對時） */
+  note: string;
+};
 
+export const PRACTICE_SEAT = { row: 99, seat: 1, label: '三樓 99 排 1 號（練習座位）', group: '練習群' };
+export const PRACTICE_NAME = '練習生';
+
+export const PRACTICE_ITEMS: PracticeItem[] = [
+  { id: '1-1', page: 1, title: '我們的票', qr: 'TICCPRAC|1-1', see: '綠色：2 樓 第 5 排 12 號・練習生', todo: '核對姓名 → 戴手環 → 指路', tone: 'ok', note: '正確！核對姓名、戴手環、指路' },
+  { id: '1-2', page: 1, title: '年代電子票', qr: 'PRAC0000000012-29120000027', see: '綠色：年代票', todo: '看對方手機上的座位 → 戴手環 → 指路', tone: 'ok', note: '正確！年代票沒有姓名，看對方手機上的座位' },
+  { id: '1-3', page: 1, title: '年代紙本票', qr: 'PRAC00000000013', see: '綠色：年代紙本票', todo: '看票上印的座位 → 戴手環 → 指路', tone: 'ok', note: '正確！看票上印的座位' },
+  { id: '1-4', page: 1, title: '貴賓券（揪團贈席紙本）', card: 'vip-paper', search: `${PRACTICE_SEAT.row}-${PRACTICE_SEAT.seat}`, see: '不要掃！搜尋框打 99-1', todo: '按「紙本入場」→ 戴手環 → 指路', tone: 'ok', note: '正確！貴賓券不掃，搜排號後按紙本入場' },
+  { id: '2-1', page: 2, title: '同一張剛剛又掃到', qr: 'TICCPRAC|2-1', see: '紅色：已入場過・本門・剛剛', todo: '一家人的票在同一支手機：請對方滑到下一張再掃；只有一張就是剛剛的人，戴手環放行', tone: 'bad', note: '正確！本門剛剛掃過：請對方換下一張票；只有一張就戴手環放行' },
+  { id: '2-2', page: 2, title: '已經在別的門入場', qr: 'TICCPRAC|2-2', see: '紅色：已入場過・4F右-A・25 分鐘前', todo: '「請稍等，我們幫您確認」→ 請到旁邊交給 B', tone: 'bad', note: '正確！別的門、很久以前入場：請到旁邊交給 B' },
+  { id: '2-3', page: 2, title: '已取消的票', qr: 'TICCPRAC|2-3', see: '紅色：此訂單已取消', todo: '「麻煩您到旁邊，我們幫您查」→ 交給 B', tone: 'bad', note: '正確！已取消的票：請到旁邊交給 B' },
+  { id: '2-4', page: 2, title: '年代轉贈還沒接收', qr: 'TICCPRAC|2-4', see: '紅色：轉贈尚未接收', todo: '請對方在年代 App 按「接收票券」，再掃一次', tone: 'bad', note: '正確！請對方在年代 App 按接收，再掃一次' },
+  { id: '3-1', page: 3, title: 'QR 掃不到（太小、模糊、螢幕裂）', qr: 'TICCPRAC|3-1', tiny: true, serial: 'P-0031', see: '掃不到', todo: '在上方框「手動輸入序號」打 P-0031 → 確認', tone: 'ok', note: '正確！掃不到就打 QR 下面的序號' },
+  { id: '3-2', page: 3, title: '沒帶票、手機沒電', card: 'no-ticket', search: PRACTICE_NAME, serial: 'P-0032', see: '搜尋框打「練習生」→ 找到 2 樓 第 8 排 1 號', todo: '核對姓名 → 按「入場」→ 戴手環', tone: 'ok', note: '正確！沒帶票就搜尋姓名或手機' },
+];
+export const PRACTICE_IDS = PRACTICE_ITEMS.map((x) => x.id);
+
+/** 掃到的東西是哪一題練習（不是就回 null） */
+export function practiceIdOf(input: { qr?: string; serial?: string; paper?: number }): PracticeId | null {
+  if (input.paper === -1) return '1-4';
+  const q = (input.qr ?? '').trim().toUpperCase();
+  const s = (input.serial ?? '').trim().toUpperCase();
+  return PRACTICE_ITEMS.find((x) => (x.qr && q && x.qr.toUpperCase() === q) || (x.serial && s && x.serial === s))?.id ?? null;
+}
+/** 看起來是練習單上的票（含舊版練習單）：正式時間後一律無效 */
 export const isPracticeQr = (s: string) => /^TICCPRAC\|/.test(s.trim()) || /^PRAC\d{10}/i.test(s.trim());
-export const isPracticeSerial = (s: string) => s.trim().toUpperCase() === PRACTICE_SERIAL;
+export const isPracticeSerial = (s: string) => /^P-00\d\d$/i.test(s.trim());
 
 /* ---------- 練習紀錄 ---------- */
 
@@ -64,7 +83,7 @@ export async function practiceStats(db: Db) {
   return {
     total: n,
     byGate: byGate.map((x) => ({ gateId: x.g, n: x.n, kinds: (x.kinds ?? []).filter(Boolean) })),
-    recent: recent.map((r) => ({ id: r.id, gateId: r.gateId, kind: r.kind, result: r.result, reason: r.reason, raw: r.raw, serial: r.serial, at: r.at.toISOString() })),
+    recent: recent.map((r) => ({ id: r.id, gateId: r.gateId, kind: r.kind, item: r.item, label: r.label, result: r.result, reason: r.reason, raw: r.raw, serial: r.serial, at: r.at.toISOString() })),
   };
 }
 
@@ -81,4 +100,10 @@ export async function practiceHere(db: Db, eventId: number, gateId: number) {
   const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(t.checkinPractice)
     .where(and(eq(t.checkinPractice.eventId, eventId), eq(t.checkinPractice.gateId, gateId), eq(t.checkinPractice.result, 'ok')));
   return n;
+}
+
+/** 重新練習：只清這條驗票連結（這支手機）的練習紀錄 */
+export async function resetPracticeGate(db: Db, eventId: number, gateId: number) {
+  const del = await db.delete(t.checkinPractice).where(and(eq(t.checkinPractice.eventId, eventId), eq(t.checkinPractice.gateId, gateId))).returning({ id: t.checkinPractice.id });
+  return { count: del.length };
 }

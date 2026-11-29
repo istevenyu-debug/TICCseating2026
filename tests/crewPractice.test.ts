@@ -6,7 +6,9 @@ import * as t from '@/db/schema';
 import * as A from '@/lib/admin';
 import { getBookingState, holdSeats, submitOrder } from '@/lib/booking';
 import { createGates, gateInfo, listGates, scan } from '@/lib/ticket';
-import { PRACTICE_QR, clearPractice, liveAt, practiceStats, setLiveAt } from '@/lib/practice';
+import { PRACTICE_ITEMS, clearPractice, liveAt, practiceStats, setLiveAt } from '@/lib/practice';
+import { resetPractice, searchTickets } from '@/lib/ticket';
+const QR = Object.fromEntries(PRACTICE_ITEMS.filter((x) => x.qr).map((x) => [x.id, x.qr!]));
 import { parseEraQr } from '@/lib/eraQr';
 import { crewFriend, crewSignup, getLead, joinInfo, leadAction as leadAction0, leadState as leadState0, mailLead, renewLeadLink, saveLead, sendLeadOtp, setLeadActive, verifyLeadOtp } from '@/lib/crew';
 
@@ -55,28 +57,51 @@ describe('練習模式：正式驗票時間前只算練習', () => {
     expect((await gateInfo(db, tok['4F左-A'], before)).practice).toBe(false);
   });
 
-  it('特例練習票：練習時照劇本顯示；17:00 後一律「練習票，不可入場」；不會算進年代或入場', async () => {
-    const s = (qr2: string) => scan(db, tok['4F左-A'], { qr: qr2 }, before);
-    expect(await s(PRACTICE_QR.ok)).toMatchObject({ result: 'ok', practice: true });
-    expect(await s(PRACTICE_QR.ok)).toMatchObject({ result: 'used' });
-    expect(await s(PRACTICE_QR.used)).toMatchObject({ result: 'used' });
-    expect(await s(PRACTICE_QR.cancel)).toMatchObject({ result: 'invalid' });
-    expect(await s(PRACTICE_QR.vip)).toMatchObject({ result: 'ok', zoneName: 'VIP' });
-    expect(await s(PRACTICE_QR.era)).toMatchObject({ result: 'ok', isEra: true });
-    expect(await s(PRACTICE_QR.eraPaper)).toMatchObject({ result: 'ok', isEra: true, eraPaper: true });
-    expect(await s(PRACTICE_QR.pending)).toMatchObject({ result: 'invalid' });
-    expect(await s(PRACTICE_QR.invalid)).toMatchObject({ result: 'invalid' });
-    expect(await scan(db, tok['4F左-A'], { serial: 'p-0001' }, before)).toMatchObject({ result: 'used' }); // 跟練習 QR 同一張
-    expect(await scan(db, tok['4F左-A'], { paper: -1 }, before)).toMatchObject({ result: 'ok', giftPaper: true });
-    for (const x of [PRACTICE_QR.ok, PRACTICE_QR.vip, PRACTICE_QR.era, PRACTICE_QR.eraPaper]) {
+  it('練習單 10 題：每題自己的票、畫面寫題號與說明；做過再掃＝已入場過；重新練習清掉這支手機；正式時間後一律無效', async () => {
+    const A = tok['4F左-A'];
+    const s = (q: string) => scan(db, A, { qr: q }, before);
+    expect(await s(QR['1-1'])).toMatchObject({ result: 'ok', practice: true, pItem: '1-1', pNote: expect.stringContaining('正確') });
+    expect(await s(QR['1-2'])).toMatchObject({ result: 'ok', isEra: true, pItem: '1-2' });
+    expect(await s(QR['1-3'])).toMatchObject({ result: 'ok', isEra: true, eraPaper: true, pItem: '1-3' });
+    const f = await searchTickets(db, A, '99-1', before);
+    expect(f[0]).toMatchObject({ paper: -1 });
+    expect(await scan(db, A, { paper: -1 }, before)).toMatchObject({ result: 'ok', giftPaper: true, pItem: '1-4' });
+    expect(await s(QR['2-1'])).toMatchObject({ result: 'used', gate: '4F左-A', pItem: '2-1' });
+    expect(await s(QR['2-2'])).toMatchObject({ result: 'used', gate: '4F右-A', pItem: '2-2' });
+    expect(await s(QR['2-3'])).toMatchObject({ result: 'invalid', pItem: '2-3', reason: expect.stringContaining('取消') });
+    expect(await s(QR['2-4'])).toMatchObject({ result: 'invalid', pItem: '2-4', reason: expect.stringContaining('接收') });
+    expect(await scan(db, A, { serial: 'p-0031' }, before)).toMatchObject({ result: 'ok', manual: true, pItem: '3-1' });
+    const n = await searchTickets(db, A, '練習生', before);
+    expect(n[0]).toMatchObject({ serial: 'P-0032' });
+    expect(await scan(db, A, { serial: 'P-0032' }, before)).toMatchObject({ result: 'ok', pItem: '3-2' });
+    // 做過的再掃：已入場過，並提示重新練習
+    expect(await s(QR['1-1'])).toMatchObject({ result: 'used', pNote: expect.stringContaining('重新練習') });
+    // 另一支手機照樣是綠色
+    expect(await scan(db, tok['4F左-B'], { qr: QR['1-1'] }, before)).toMatchObject({ result: 'ok' });
+    // 負責人頁：A 做完 10 題
+    await saveLead(db, 'admin', { name: '林', email: 'lead@example.com', lineId: '' });
+    const l = await getLead(db);
+    let st = await leadState(db, l.token, BASE, before);
+    expect(st.positions.find((p) => p.name === '4F左-A')!.done).toHaveLength(10);
+    // 真的票（練習）：負責人看得到座位與持票人
+    await scan(db, A, { qr }, before);
+    st = await leadState(db, l.token, BASE, before);
+    expect(st.positions.find((p) => p.name === '4F左-A')!.realScans[0]).toMatchObject({ result: 'ok', label: expect.stringContaining('王大明') });
+    // 重新練習：只清 A
+    expect((await resetPractice(db, A, before)).count).toBeGreaterThan(10);
+    expect(await s(QR['1-1'])).toMatchObject({ result: 'ok' });
+    st = await leadState(db, l.token, BASE, before);
+    expect(st.positions.find((p) => p.name === '4F左-B')!.done).toEqual(['1-1']);
+    expect(await msg(resetPractice(db, A, after))).toContain('正式');
+    // 正式時間後：全部練習票無效、不寫入場
+    for (const x of [QR['1-1'], QR['1-2'], QR['1-3'], QR['2-1'], QR['3-1']]) {
       expect(await scan(db, tok['4F左-B'], { qr: x }, after)).toMatchObject({ result: 'invalid', reason: expect.stringContaining('練習票') });
     }
-    expect(await scan(db, tok['4F左-B'], { serial: 'P-0001' }, after)).toMatchObject({ result: 'invalid', reason: expect.stringContaining('練習票') });
+    expect(await scan(db, tok['4F左-B'], { serial: 'P-0031' }, after)).toMatchObject({ result: 'invalid', reason: expect.stringContaining('練習票') });
     expect(await scan(db, tok['4F左-B'], { paper: -1 }, after)).toMatchObject({ result: 'invalid' });
+    expect(await searchTickets(db, tok['4F左-B'], '練習生', after)).toHaveLength(0);
     expect(await db.select().from(t.checkin)).toHaveLength(0);
-    const st = await practiceStats(db);
-    expect(st.total).toBeGreaterThan(8);
-    expect(st.recent.some((x) => x.raw === PRACTICE_QR.invalid && x.result === 'invalid')).toBe(true);
+    expect((await practiceStats(db)).total).toBeGreaterThan(0);
   });
 
   it('年代紙本票：15 碼固定英數算年代（紙本），同一張只算一次；我們的 QR、網址、純數字不會被當成年代', async () => {
@@ -93,7 +118,7 @@ describe('練習模式：正式驗票時間前只算練習', () => {
 
   it('清除練習資料：只刪練習，正式入場紀錄不動', async () => {
     await scan(db, tok['4F左-A'], { qr }, before);
-    await scan(db, tok['4F左-A'], { qr: PRACTICE_QR.ok }, before);
+    await scan(db, tok['4F左-A'], { qr: QR['1-1'] }, before);
     await scan(db, tok['4F左-B'], { qr }, after);
     expect((await clearPractice(db, 'admin')).count).toBe(2);
     expect(await db.select().from(t.checkinPractice)).toHaveLength(0);

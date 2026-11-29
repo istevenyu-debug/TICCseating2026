@@ -2,15 +2,16 @@
 
 import { useCallback, useEffect, useState } from 'react';
 
-type Pos = { id: number; name: string; active: boolean; crewId: number | null; crewName: string; openedAt: string | null; seenAt: string | null; online: boolean; here: number; prac: number; pracAll: number; kinds: string[] };
+type Pos = { id: number; name: string; active: boolean; crewId: number | null; crewName: string; openedAt: string | null; seenAt: string | null; online: boolean; here: number; prac: number; pracAll: number; kinds: string[];
+  done: string[]; realScans: { at: string; kind: string; label: string; result: string; reason: string }[] };
 type Crew = {
   id: number; name: string; email: string; phone: string; friend: boolean; gateId: number | null; gateName: string;
   mail: { status: string; error: string; at: string } | null; mailStale: boolean; lineAt: string | null; line: string; createdAt: string;
 };
-type State = { asAdmin?: boolean; event: string; showAt: string; liveAt: string; practice: boolean; now: string; lead: { name: string; lineId: string }; joinUrl: string; practiceUrl: string; positions: Pos[]; crew: Crew[] };
+type State = { asAdmin?: boolean; practiceItems: { id: string; title: string }[]; event: string; showAt: string; liveAt: string; practice: boolean; now: string; lead: { name: string; lineId: string }; joinUrl: string; practiceUrl: string; positions: Pos[]; crew: Crew[] };
 type Preview = { send: { id: number; name: string; email: string; gate: string; again: boolean }[]; skipSent: number; skipNoGate: number };
 type Res<T> = { ok: true; data: T } | { ok: false; code?: string; message: string };
-type Tab = 'join' | 'assign' | 'send' | 'day';
+type Tab = 'join' | 'assign' | 'send' | 'prac' | 'day';
 
 const tw = (iso: string) => new Date(iso).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
 const ago = (iso: string | null, now: string) => {
@@ -85,7 +86,7 @@ export default function CrewLeadApp({ token }: { token: string }) {
   };
   const linkBadge = (p?: Pos) => (!p ? null : p.online ? { t: '🟢 在線', c: C.ok } : p.openedAt ? { t: `🟡 已開啟（${ago(p.seenAt, st.now)}）`, c: C.warn } : { t: '⚪ 還沒點開連結', c: C.muted });
 
-  const tabs: [Tab, string][] = [['join', '招募'], ['assign', '分配'], ['send', '發送'], ['day', '當天']];
+  const tabs: [Tab, string][] = [['join', '招募'], ['assign', '分配'], ['send', '發送'], ['prac', '練習'], ['day', '當天']];
   return (
     <main style={{ maxWidth: 560, margin: '0 auto', padding: '0 0 72px', minHeight: '100vh', background: C.soft }}>
       <header style={{ position: 'sticky', top: 0, zIndex: 5, background: C.ink, color: '#fff', padding: '12px 16px 0' }}>
@@ -94,7 +95,7 @@ export default function CrewLeadApp({ token }: { token: string }) {
           <span style={{ fontSize: 12, opacity: 0.85 }}>{st.practice ? `練習中・${tw(st.liveAt)} 起正式` : '正式驗票中'}</span>
         </div>
         <div style={{ fontSize: 12, opacity: 0.8, marginTop: 2 }}>{st.event}{st.lead.name ? `・負責人 ${st.lead.name}` : ''}{st.asAdmin ? '・系統管理員檢視' : ''}</div>
-        <nav style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0,1fr))', marginTop: 10 }}>
+        <nav style={{ display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0,1fr))', marginTop: 10 }}>
           {tabs.map(([k, label]) => (
             <button key={k} onClick={() => go(k)} style={{ background: 'none', border: 0, color: '#fff', padding: '8px 0 10px', fontSize: 15, borderBottom: tab === k ? '3px solid #f0c060' : '3px solid transparent', opacity: tab === k ? 1 : 0.75 }}>{label}</button>
           ))}
@@ -215,6 +216,40 @@ export default function CrewLeadApp({ token }: { token: string }) {
               );
             })}
             <p className="small muted" style={{ marginBottom: 0 }}>「LINE」會打開 LINE、訊息已寫好，選這位志工再按傳送。請一對一傳，不要傳到群組。</p>
+          </div>
+        </>}
+
+        {tab === 'prac' && <>
+          <div className="card">
+            <h2>練習進度 <span className="small muted">每 20 秒更新・{st.practice ? `${tw(st.liveAt)} 前都算練習` : '已是正式驗票'}</span></h2>
+            <p className="small muted" style={{ marginTop: 0 }}>志工在家用電腦開<a href={st.practiceUrl} target="_blank" rel="noreferrer">練習單</a>、用手機掃。這裡看得到每個人做完哪幾題、掃過哪些真的票，開會時可以逐一核對。</p>
+            {!staffed.length && <p className="small muted" style={{ margin: 0 }}>先到「分配」把志工排到位置。</p>}
+            {st.positions.filter((p) => p.active && p.crewId).map((p) => {
+              const n = p.done.length; const all = st.practiceItems.length;
+              return (
+                <div key={p.id} style={{ borderTop: `1px solid ${C.line}`, padding: '10px 0' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                    <b>{p.crewName}・{p.name}</b>
+                    <span style={{ fontWeight: 700, color: n >= all ? C.ok : n ? C.warn : C.muted }}>{n >= all ? `✓ 練完 ${all} 題` : `練習 ${n}/${all} 題`}</span>
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 6 }}>
+                    {st.practiceItems.map((it) => {
+                      const ok = p.done.includes(it.id);
+                      return <span key={it.id} title={it.title} style={{ fontSize: 12, padding: '2px 7px', borderRadius: 6, border: `1px solid ${ok ? C.ok : C.line}`, background: ok ? '#e3f3ec' : '#fff', color: ok ? C.ok : C.muted }}>{it.id}</span>;
+                    })}
+                  </div>
+                  <div className="small" style={{ marginTop: 6 }}>
+                    <b>真的票</b>{!p.realScans.length && <span className="muted">　還沒掃過</span>}
+                    {p.realScans.map((r, i) => (
+                      <div key={i} style={{ color: r.result === 'ok' ? C.ink : r.result === 'used' ? C.warn : C.bad }}>
+                        {tw(r.at)}　{r.result === 'ok' ? '✓' : r.result === 'used' ? '已入場過' : '無效'}　{r.label || r.kind}{r.result === 'invalid' && r.reason ? `（${r.reason}）` : ''}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+            <p className="small muted" style={{ marginBottom: 0 }}>志工按「重新練習」會清掉自己的紀錄，這裡也會跟著歸零。</p>
           </div>
         </>}
 

@@ -11,7 +11,7 @@ import type { Db } from '@/db/client';
 import * as t from '@/db/schema';
 import { BookingError } from './booking';
 import { createGates } from './ticket';
-import { liveAt } from './practice';
+import { PRACTICE_ITEMS, liveAt } from './practice';
 import { isValidEmail } from './validation';
 
 const LEAD_KEY = 'crew.lead';
@@ -205,7 +205,7 @@ export async function verifyLeadOtp(db: Db, token: string, otp: string, now = ne
 
 const sentKey = (g: { id: number; token: string }) => `${g.id}|${g.token}`;
 const lineText = (ev: string, name: string, pos: string, url: string, base: string) =>
-  `${name} 您好，\n12/9「${ev}」您負責 ${pos} 驗票。\n您的驗票連結（只給您用，請勿轉傳）：\n${url}\n點開 → 按「開始掃描」→ 允許相機。17:00 以前掃都算練習，可以先掃自己的票試試。\n練習單：${base}/crew/practice`;
+  `${name} 您好，\n12/9「${ev}」您負責 ${pos} 驗票。\n您的驗票連結（只給您用，請勿轉傳）：\n${url}\n點開 → 按「開始掃描」→ 允許相機。\n請用電腦打開練習單、用手機掃，3 頁做完後再掃自己的票（17:00 以前都算練習，放心，12/9 當日仍可入場）：\n${base}/crew/practice`;
 
 /** 管理頁資料 */
 export async function leadState(db: Db, token: string, auth: CrewAuth, base: string, now = new Date()) {
@@ -217,6 +217,9 @@ export async function leadState(db: Db, token: string, auth: CrewAuth, base: str
   const real = await db.select({ g: t.checkin.gateId, n: sql<number>`count(*)::int` }).from(t.checkin).where(eq(t.checkin.eventId, ev.id)).groupBy(t.checkin.gateId);
   const prac = await db.select({ g: t.checkinPractice.gateId, n: sql<number>`(count(*) filter (where ${t.checkinPractice.result} = 'ok'))::int`, all: sql<number>`count(*)::int`, kinds: sql<string[]>`array_agg(distinct ${t.checkinPractice.kind})` })
     .from(t.checkinPractice).where(eq(t.checkinPractice.eventId, ev.id)).groupBy(t.checkinPractice.gateId);
+  // 練習：每個位置做過哪幾題、掃過哪些真的票（負責人在會議中核對）
+  const pRows = await db.select({ g: t.checkinPractice.gateId, item: t.checkinPractice.item, kind: t.checkinPractice.kind, label: t.checkinPractice.label, result: t.checkinPractice.result, reason: t.checkinPractice.reason, at: t.checkinPractice.at })
+    .from(t.checkinPractice).where(eq(t.checkinPractice.eventId, ev.id)).orderBy(sql`${t.checkinPractice.id} desc`).limit(2000);
   const notifIds = crew.map((c) => c.mailNotifId).filter((x): x is number => !!x);
   const notifs = notifIds.length ? await db.select({ id: t.notification.id, status: t.notification.status, error: t.notification.error, at: t.notification.sentAt, created: t.notification.createdAt }).from(t.notification).where(inArray(t.notification.id, notifIds)) : [];
   const positions = gates.map((g) => {
@@ -227,11 +230,13 @@ export async function leadState(db: Db, token: string, auth: CrewAuth, base: str
       openedAt: g.openedAt?.toISOString() ?? null, seenAt: g.seenAt?.toISOString() ?? null,
       online: !!g.seenAt && now.getTime() - g.seenAt.getTime() < ONLINE_MS,
       here: real.find((x) => x.g === g.id)?.n ?? 0, prac: p?.n ?? 0, pracAll: p?.all ?? 0, kinds: (p?.kinds ?? []).filter(Boolean),
+      done: [...new Set(pRows.filter((r) => r.g === g.id && r.item).map((r) => r.item))].sort(),
+      realScans: pRows.filter((r) => r.g === g.id && !r.item).slice(0, 15).map((r) => ({ at: r.at.toISOString(), kind: r.kind, label: r.label, result: r.result, reason: r.reason })),
     };
   });
   return {
     event: ev.name, showAt: ev.showAt.toISOString(), liveAt: live.toISOString(), practice: now < live, now: now.toISOString(),
-    asAdmin, lead: { name: l.name, lineId: l.lineId }, joinUrl: `${base}/crew/j/${l.joinToken}`, practiceUrl: `${base}/crew/practice`,
+    asAdmin, practiceItems: PRACTICE_ITEMS.map((x) => ({ id: x.id, title: x.title })), lead: { name: l.name, lineId: l.lineId }, joinUrl: `${base}/crew/j/${l.joinToken}`, practiceUrl: `${base}/crew/practice`,
     positions,
     crew: crew.map((c) => {
       const g = gates.find((x) => x.id === c.gateId);
@@ -263,7 +268,7 @@ async function toMail(db: Db, eventId: number) {
 
 async function queueCrewMail(db: Db, actor: string, base: string, ev: { name: string }, c: typeof t.crew.$inferSelect, g: typeof t.gate.$inferSelect) {
   const url = `${base}/scan/${g.token}`;
-  const content = `【${ev.name}】${c.name} 您好，12/9 您負責「${g.name}」驗票。請點以下連結開啟您的驗票頁（只給您用，請勿轉傳）：${url}　請先點開一次，按「開始掃描」並允許使用相機。　正式驗票時間以前掃描都只算練習、不會影響入場，可以先掃自己手上的票，或掃練習單上的練習票：${base}/crew/practice　建議把這封信或連結加入書籤，12/9 當天直接打開。`;
+  const content = `【${ev.name}】${c.name} 您好，12/9 您負責「${g.name}」驗票。請點以下連結開啟您的驗票頁（只給您用，請勿轉傳）：${url}　請先點開一次，按「開始掃描」並允許使用相機。　請用電腦打開練習單、用手機掃，3 頁做完後再掃自己手上的票：${base}/crew/practice　正式驗票時間以前掃描都只算練習，放心，12/9 當日仍可入場。　建議把這封信或連結加入書籤，12/9 當天直接打開。`;
   const [n] = await db.insert(t.notification).values({ channel: 'email', template: 'crew_link', recipient: c.email, content }).returning({ id: t.notification.id });
   await db.update(t.crew).set({ mailNotifId: n.id, mailedGate: sentKey(g), updatedAt: new Date() }).where(eq(t.crew.id, c.id));
   await db.insert(t.auditLog).values({ actor, action: 'crew_mail', target: `crew:${c.id}`, detail: JSON.stringify({ to: c.email, gate: g.name, notif: n.id }) });
