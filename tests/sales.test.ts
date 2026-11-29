@@ -97,6 +97,6 @@ describe('全場銷售總覽（依 TICC 座位圖）', () => {
     expect(m.note).toContain('已排位未填名 2（算未售）');
     const sd = s.hall.find((h) => h.key === '3F側')!;
     expect([sd.total, sd.sold, sd.left]).toEqual([214, 1, 213]); // 只有器材算；志工席沒名字＝未售
-    expect(sd.note).toContain('志工席 1');
+    expect(sd.note).toContain('志工席位置 1 席（志工已填名 0）');
   });
 });
