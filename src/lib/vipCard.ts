@@ -397,8 +397,8 @@ async function selfSeats(db: Db, eventId: number, kind: VcKind) {
 }
 type SelfSeat = Awaited<ReturnType<typeof selfSeats>>[number];
 /** 座位圖上「已有人」的底色（假票種，只給圖例用） */
-const TAKEN_GIFT = { id: -2, name: '揪團贈席（已有人）', color: '#f8b9cf' };
-const TAKEN_CHARITY = { id: -3, name: '公益（已有人）', color: '#c6ecd3' };
+const TAKEN_GIFT = { id: -2, name: '揪團贈席（已有人）', color: '#ee8fb3' }; // 圖上不能選的座位會變淡（45%），顏色要深一點才看得出
+const TAKEN_CHARITY = { id: -3, name: '公益（已有人）', color: '#6fca93' };
 /**
  * 公益可以劃的座位池（11-29 使用者：比較單純）：「保留：公益」＋三樓兩側（左2、右2）用途是可售的座位。
  * 有人（有名字）的不能劃＝看 status；中間三區（年代）一定鎖住；器材位不行。
