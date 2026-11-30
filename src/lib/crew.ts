@@ -483,7 +483,12 @@ export async function redeemHandoff(db: Db, code: string, v: { name: string; pho
       token = newToken();
       await tx.update(t.gate).set({ token, openedAt: null, seenAt: null }).where(eq(t.gate.id, g.id));
     }
-    const [c] = await tx.insert(t.crew).values({ eventId: h.eventId, code: randomBytes(9).toString('base64url'), name, email: `walkin-${h.code}`, phone, gateId: g.id, createdAt: now, updatedAt: now }).returning({ id: t.crew.id });
+    // 同一支手機號碼重新報到（例如連結不見了）：沿用原本那筆，不重複建立
+    const [again] = await tx.select().from(t.crew).where(and(eq(t.crew.eventId, h.eventId), eq(t.crew.phone, phone), eq(t.crew.removed, false), sql`${t.crew.email} like 'walkin-%'`));
+    if (again) await tx.update(t.crew).set({ gateId: null }).where(eq(t.crew.id, again.id));
+    const [c] = again
+      ? await tx.update(t.crew).set({ name, gateId: g.id, updatedAt: now }).where(eq(t.crew.id, again.id)).returning({ id: t.crew.id })
+      : await tx.insert(t.crew).values({ eventId: h.eventId, code: randomBytes(9).toString('base64url'), name, email: `walkin-${h.code}`, phone, gateId: g.id, createdAt: now, updatedAt: now }).returning({ id: t.crew.id });
     await tx.update(t.gateHandoff).set({ crewId: c.id }).where(eq(t.gateHandoff.id, h.id));
     await tx.insert(t.auditLog).values({ actor: `現場報到:${name}`, action: 'crew_handoff', target: `gate:${g.id}`, detail: JSON.stringify({ gate: g.name, phone, replaced: prev?.name ?? '', renewed: token !== g.token }) });
     return { token, gate: g.name };

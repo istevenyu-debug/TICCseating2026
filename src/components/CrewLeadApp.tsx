@@ -143,8 +143,8 @@ export default function CrewLeadApp({ token }: { token: string }) {
               <div key={c.id} style={{ borderTop: `1px solid ${C.line}`, padding: '8px 0', display: 'flex', justifyContent: 'space-between', gap: 8 }}>
                 <div style={{ minWidth: 0 }}>
                   <b>{c.name}</b>{c.walkin && <span className="pill" style={{ marginLeft: 6 }}>現場報到</span>}{c.gateName && <span className="pill" style={{ marginLeft: 6, color: C.ok }}>{c.gateName}</span>}
-                  <div className="small muted" style={{ wordBreak: 'break-all' }}><a href={`tel:${c.phone}`}>{c.phone}</a>・{c.email}</div>
-                  <div className="small" style={{ color: c.friend ? C.ok : C.muted }}>{c.friend ? '已按加好友' : '還沒按加好友'}</div>
+                  <div className="small muted" style={{ wordBreak: 'break-all' }}><a href={`tel:${c.phone}`}>{c.phone}</a>{c.email ? `・${c.email}` : ''}</div>
+                  {!c.walkin && <div className="small" style={{ color: c.friend ? C.ok : C.muted }}>{c.friend ? '已按加好友' : '還沒按加好友'}</div>}
                 </div>
                 <button className="btn small" onClick={() => setEdit(c)}>修改</button>
               </div>
@@ -220,12 +220,14 @@ export default function CrewLeadApp({ token }: { token: string }) {
                   <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
                     <span><b>{c.name}</b>・{c.gateName}</span>
                     <span className="row" style={{ flexWrap: 'nowrap' }}>
-                      <a className="btn small pri" href={lineShare(c.line)} onClick={() => { act({ action: 'line', crewId: c.id }); }}>LINE</a>
+                      {!c.walkin && <a className="btn small pri" href={lineShare(c.line)} onClick={() => { act({ action: 'line', crewId: c.id }); }}>LINE</a>}
                       {!c.walkin && <button className="btn small" disabled={busy} onClick={() => twice(`m${c.id}`, () => act({ action: 'mail.one', crewId: c.id }, `已重寄給 ${c.name}`))}>{sure === `m${c.id}` ? '確定寄？' : c.mail ? '重寄' : '寄信'}</button>}
                     </span>
                   </div>
-                  <div className="small" style={{ color: m.c }}>{m.t}</div>
-                  <div className="small" style={{ color: c.lineAt ? C.ok : C.muted }}>{c.lineAt ? `已用 LINE 傳 ${tw(c.lineAt)}` : '還沒用 LINE 傳'}{c.friend ? '' : '・對方還沒按加好友'}</div>
+                  {c.walkin ? <div className="small" style={{ color: C.ok }}>現場 QR 報到 {tw(c.createdAt)}・<a href={`tel:${c.phone}`}>{c.phone}</a></div> : <>
+                    <div className="small" style={{ color: m.c }}>{m.t}</div>
+                    <div className="small" style={{ color: c.lineAt ? C.ok : C.muted }}>{c.lineAt ? `已用 LINE 傳 ${tw(c.lineAt)}` : '還沒用 LINE 傳'}{c.friend ? '' : '・對方還沒按加好友'}</div>
+                  </>}
                   {lb && <div className="small" style={{ color: lb.c }}>{lb.t}{p && p.pracAll ? `・練習 ${p.prac} 張` : ''}</div>}
                 </div>
               );
@@ -337,7 +339,7 @@ export default function CrewLeadApp({ token }: { token: string }) {
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   <button className="btn small pri" disabled={busy} onClick={() => showQr(p.id)}>顯示 QR</button>
-                  <button className="btn small" disabled={busy} onClick={() => twice(`r${p.id}`, () => act({ action: 'pos.renew', gateId: p.id }, `已換新 ${p.name} 的連結，舊的立即失效。請到「發送」重寄或用 LINE 傳。`))}>{sure === `r${p.id}` ? '確定換新？' : '換新連結'}</button>
+                  <button className="btn small" disabled={busy} onClick={() => twice(`r${p.id}`, () => act({ action: 'pos.renew', gateId: p.id }, `已換新 ${p.name} 的連結，舊的立即失效。請到「發送」重寄、用 LINE 傳，或按「顯示 QR」讓他重新報到。`))}>{sure === `r${p.id}` ? '確定換新？' : '換新連結'}</button>
                   </div>
                 </div>
               );

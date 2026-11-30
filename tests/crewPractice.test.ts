@@ -416,5 +416,11 @@ describe('一次性交接 QR（現場新人）', () => {
     const h2 = await createHandoff(db, 1, 'lead', g5.id, BASE, now);
     const r2 = await redeemHandoff(db, h2.url.split('/h/')[1], { name: '第二位', phone: '0911222555' }, now);
     expect(r2.token).toBe(g5.token);
+    // 同一個手機重新報到（換位置）：沿用原本那筆，不會多一個人
+    const h3 = await createHandoff(db, 1, 'lead', gid, BASE, now);
+    await redeemHandoff(db, h3.url.split('/h/')[1], { name: '第二位', phone: '0911222555' }, now);
+    st = await leadState(db, l.token, BASE);
+    expect(st.crew.filter((c) => c.name === '第二位')).toHaveLength(1);
+    expect(st.crew.find((c) => c.name === '第二位')!.gateId).toBe(gid);
   });
 });
