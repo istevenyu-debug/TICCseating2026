@@ -9,7 +9,7 @@ type Crew = {
   mail: { status: string; error: string; at: string } | null; mailStale: boolean; lineAt: string | null; line: string; createdAt: string;
 };
 type Notice = { id: number; text: string; by: string; at: string; target: string; targetLabel: string; read: number; total: number; unread: string[] };
-type Help = { id: number; kind: string; label: string; text: string; status: string; practice: boolean; at: string; gate: string; by: string; phone: string; ticket: { serial?: string; label?: string; holder?: string; prevAt?: string; prevGate?: string } | null };
+type Help = { id: number; kind: string; label: string; text: string; status: string; practice: boolean; at: string; gate: string; by: string; phone: string; ticket: { serial?: string; label?: string; holder?: string; prevAt?: string; prevGate?: string; thisQr?: string; prevQr?: string } | null };
 type Attempt = { id: number; at: string; gate: string; result: string; reason: string; label: string; prevAt: string | null; prevGate: string };
 type State = { asAdmin?: boolean; practiceItems: { id: string; title: string }[]; notices: Notice[]; helps: Help[]; attempts: Attempt[]; floors: string[]; openHelps: number; event: string; showAt: string; liveAt: string; practice: boolean; now: string; lead: { name: string; lineId: string }; joinUrl: string; practiceUrl: string; positions: Pos[]; crew: Crew[] };
 type Preview = { send: { id: number; name: string; email: string; gate: string; again: boolean }[]; skipSent: number; skipNoGate: number };
@@ -273,6 +273,7 @@ export default function CrewLeadApp({ token }: { token: string }) {
                 {h.text && <div className="small">「{h.text}」</div>}
                 {h.ticket && <div className="small" style={{ background: '#fbe9e7', borderRadius: 6, padding: '4px 8px', marginTop: 4 }}>
                   {h.ticket.label}{h.ticket.holder ? `・${h.ticket.holder}` : ''}{h.ticket.prevAt ? `｜第一次入場 ${tw(h.ticket.prevAt)} ${h.ticket.prevGate ?? ''}` : ''}
+                  {(h.ticket.thisQr || h.ticket.prevQr) && <><br />這次：{h.ticket.thisQr || '看不出'}｜第一次：{h.ticket.prevQr || '看不出'}</>}
                 </div>}
                 <div className="row" style={{ marginTop: 6 }}>
                   {h.status !== 'doing' && h.status !== 'done' && <button className="btn small" disabled={busy} onClick={() => act({ action: 'help.status', id: h.id, status: 'doing' })}>處理中</button>}

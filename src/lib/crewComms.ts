@@ -13,7 +13,7 @@ import { liveAt } from './practice';
 
 export const HELP_KINDS = { dispute: '有糾紛／已入場過', support: '需要支援', wristband: '手環不夠', battery: '手機快沒電', other: '其他' } as const;
 export type HelpKind = keyof typeof HELP_KINDS;
-export type HelpTicket = { serial?: string; label?: string; holder?: string; prevAt?: string; prevGate?: string };
+export type HelpTicket = { serial?: string; label?: string; holder?: string; prevAt?: string; prevGate?: string; thisQr?: string; prevQr?: string };
 
 /** 位置名稱的樓層：4F左-A → 4F、2M-A → 2M、5樓右 → 5F */
 export function floorOf(name: string) {

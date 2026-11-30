@@ -348,3 +348,28 @@ describe('公告、求助、紅色紀錄', () => {
     expect((await leadState(db, l.token, BASE)).helps).toHaveLength(0);
   });
 });
+
+describe('年代 QR 時間：即時畫面還是截圖', () => {
+  it('解析實測樣本的日時分秒；跨月；第一次入場存 QR 原文，糾紛時兩邊都看得到', async () => {
+    const { eraQrTime, eraQrNote } = await import('@/lib/eraQr');
+    const n1 = new Date('2026-11-30T16:30:00+08:00');
+    expect(eraQrTime('C136DSP1IJTKM9-2908271802B', n1)!.toISOString()).toBe(new Date('2026-11-29T08:27:18+08:00').toISOString());
+    expect(eraQrTime('C136DSP1IGZA94-1611073502Z', n1)!.toISOString()).toBe(new Date('2026-11-16T11:07:35+08:00').toISOString());
+    // 12/1 看到 30 日的＝上個月
+    expect(eraQrTime('C136DSP1IJTKM9-3023000002B', new Date('2026-12-01T09:00:00+08:00'))!.toISOString()).toBe(new Date('2026-11-30T23:00:00+08:00').toISOString());
+    expect(eraQrTime('D136DSP1IL8XQYN', n1)).toBeNull();
+    expect(eraQrNote('C136DSP1IJTKM9-3016290002B', n1)).toBe('即時畫面');
+    expect(eraQrNote('C136DSP1IJTKM9-3016000002B', n1)).toContain('30 分鐘前');
+    expect(eraQrNote('C136DSP1IJTKM9-2908271802B', n1)).toContain('截圖或列印');
+    // 第一個人用 2 天前的截圖進場；第二個人拿即時畫面 → 已入場過，兩邊都標出來
+    const r1 = await scan(db, tok['4F左-A'], { qr: 'C136DSP1IGZA94-0717010002Z' }, after);
+    expect(r1).toMatchObject({ result: 'ok', isEra: true, qrNote: expect.stringContaining('2 天前') });
+    const r2 = await scan(db, tok['4F左-B'], { qr: 'C136DSP1IGZA94-0917050002Z' }, new Date(after.getTime() + 4 * 60_000));
+    expect(r2).toMatchObject({ result: 'used', qrNote: '即時畫面', prevQrNote: expect.stringContaining('截圖或列印') });
+    const [c] = await db.select().from(t.checkin);
+    expect(c.raw).toBe('C136DSP1IGZA94-0717010002Z');
+    const [a] = await db.select().from(t.checkinAttempt);
+    expect(a.label).toContain('這次：即時畫面');
+    expect(a.label).toContain('第一次：截圖或列印');
+  });
+});

@@ -45,3 +45,29 @@ export function eraFloorOf(floor: string): string {
   const z = s.match(/([三四五])樓/);
   return z ? zh[z[1]] : '';
 }
+
+/**
+ * 年代電子票 QR 裡的時間（11/30 實測 4 張：橫線後前 8 碼＝日時分秒，台北時間，例 2908271802B＝29 日 08:27:18）。
+ * 沒有年、月：取「現在」的年月，比現在晚 5 分鐘以上就算上個月。紙本票、格式不對回 null。
+ */
+export function eraQrTime(text: string, now = new Date()): Date | null {
+  const m = String(text ?? '').trim().toUpperCase().match(RE);
+  if (!m) return null;
+  const [dd, hh, mi, ss] = [0, 2, 4, 6].map((i) => parseInt(m[2].slice(i, i + 2), 10));
+  if (dd < 1 || dd > 31 || hh > 23 || mi > 59 || ss > 59) return null;
+  const [y, mo] = now.toLocaleDateString('sv-SE', { timeZone: 'Asia/Taipei' }).split('-').map(Number);
+  const at = (yy: number, mm: number) => new Date(`${yy}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}T${String(hh).padStart(2, '0')}:${String(mi).padStart(2, '0')}:${String(ss).padStart(2, '0')}+08:00`);
+  let d = at(y, mo);
+  if (Number.isNaN(d.getTime()) || d.getTime() > now.getTime() + 5 * 60_000) d = mo === 1 ? at(y - 1, 12) : at(y, mo - 1);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+/** 年代 QR 是即時畫面還是截圖／列印：2 分鐘內＝即時；其餘寫多久以前。看不出來回空字串 */
+export function eraQrNote(text: string, now = new Date()) {
+  const t = eraQrTime(text, now);
+  if (!t) return '';
+  const min = Math.max(0, Math.round((now.getTime() - t.getTime()) / 60_000));
+  if (min <= 2) return '即時畫面';
+  const ago = min < 60 ? `${min} 分鐘前` : min < 48 * 60 ? `${Math.round(min / 60)} 小時前` : `${Math.round(min / 1440)} 天前`;
+  return `截圖或列印（${ago}的畫面）`;
+}

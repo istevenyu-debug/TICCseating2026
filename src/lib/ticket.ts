@@ -14,7 +14,7 @@ import { qrSecret, readQr } from './qr';
 import { findGiftTicket, giftCheckRows, giftPaperSerial, isGiftPaperSerial, isGiftSerial } from './joinGift';
 import { gateComms } from './crewComms';
 import { PRACTICE_ITEMS, PRACTICE_NAME, PRACTICE_SEAT, type PracticeId, isPracticeQr, isPracticeSerial, liveAt, practiceHere, practiceIdOf, resetPracticeGate } from './practice';
-import { ERA_SEAT, eraSerial, parseEraQr } from './eraQr';
+import { ERA_SEAT, eraQrNote, eraSerial, parseEraQr } from './eraQr';
 import { isSafeMode } from './safeMode';
 export { qrSecret, qrValue, readQr } from './qr';
 
@@ -109,7 +109,7 @@ export async function gateInfo(db: Db, token: string, now = new Date()) {
 }
 
 /** 練習單的題目：pItem＝題號、pNote＝做對時的說明 */
-type PracticeTag = { pItem?: string; pNote?: string };
+type PracticeTag = { pItem?: string; pNote?: string; qrNote?: string; prevQrNote?: string };
 export type ScanResult = PracticeTag & (
   | { result: 'ok'; serial: string; label: string; code: string; zoneName: string; side: string; holderName: string; holderId4: string; orderNo: string; manual: boolean; isEra?: true; eraPaper?: true; giftPaper?: true }
   | { result: 'used'; serial: string; label: string; holderName: string; at: string; gate: string; isEra?: true }
@@ -139,7 +139,8 @@ export async function scan(db: Db, token: string, input: { qr?: string; serial?:
     if (!practice && r.result !== 'ok') {
       await db.insert(t.checkinAttempt).values({
         eventId: g.eventId, gateId: g.id, serial: r.result === 'used' ? r.serial : '', result: r.result, reason: r.result === 'invalid' ? r.reason : '',
-        label: label || (r.result === 'used' ? `${r.label}・${r.holderName}` : raw), prevAt: r.result === 'used' ? new Date(r.at) : null,
+        label: (label || (r.result === 'used' ? `${r.label}・${r.holderName}` : raw)) + (r.qrNote ? `・這次：${r.qrNote}` : '') + (r.prevQrNote ? `・第一次：${r.prevQrNote}` : ''),
+        prevAt: r.result === 'used' ? new Date(r.at) : null,
         prevGate: r.result === 'used' ? r.gate : '', raw, manual, at: now,
       });
     }
@@ -150,20 +151,20 @@ export async function scan(db: Db, token: string, input: { qr?: string; serial?:
     if (practice) await db.insert(t.checkinPractice).values({ eventId: g.eventId, gateId: g.id, key: null, serial, kind, item, label, result: 'used', raw, manual, at: now });
   };
   /** 入場（或練習入場）：同一張票只能一次；回傳之前那次的時間、門口 */
-  const record = async (serial: string, orderId: number, seatId: string): Promise<{ fresh: true } | { fresh: false; at: string; gate: string }> => {
+  const record = async (serial: string, orderId: number, seatId: string): Promise<{ fresh: true } | { fresh: false; at: string; gate: string; raw?: string }> => {
     if (!practice) {
-      const ins = await db.insert(t.checkin).values({ eventId: g.eventId, serial, orderId, seatId, gateId: g.id, manual, at: now }).onConflictDoNothing().returning();
+      const ins = await db.insert(t.checkin).values({ eventId: g.eventId, serial, orderId, seatId, gateId: g.id, manual, raw: input.qr ? raw : '', at: now }).onConflictDoNothing().returning();
       if (ins.length) return { fresh: true };
       const [prev] = await db.select().from(t.checkin).where(and(eq(t.checkin.eventId, g.eventId), eq(t.checkin.serial, serial)));
       const [pg] = prev?.gateId ? await db.select().from(t.gate).where(eq(t.gate.id, prev.gateId)) : [];
-      return { fresh: false, at: prev.at.toISOString(), gate: pg?.name ?? '後台' };
+      return { fresh: false, at: prev.at.toISOString(), gate: pg?.name ?? '後台', raw: prev.raw };
     }
     const key = `${g.id}|${serial}`;
     const ins = await db.insert(t.checkinPractice).values({ eventId: g.eventId, gateId: g.id, key, serial, kind, item, label, result: 'ok', raw, manual, at: now }).onConflictDoNothing().returning();
     if (ins.length) return { fresh: true };
     const [prev] = await db.select().from(t.checkinPractice).where(and(eq(t.checkinPractice.eventId, g.eventId), eq(t.checkinPractice.key, key)));
     await db.insert(t.checkinPractice).values({ eventId: g.eventId, gateId: g.id, key: null, serial, kind, item, label, result: 'used', raw, manual, at: now });
-    return { fresh: false, at: prev.at.toISOString(), gate: `${g.name}（練習）` };
+    return { fresh: false, at: prev.at.toISOString(), gate: `${g.name}（練習）`, raw: prev.raw };
   };
 
   // 練習單上的練習票：正式時間後一律無效
@@ -202,9 +203,14 @@ export async function scan(db: Db, token: string, input: { qr?: string; serial?:
     serial = eraSerial(era.id);
     const eLabel = era.paper ? '年代紙本票' : '年代票';
     label = `${eLabel} ${era.id}`;
+    // 即時畫面還是截圖／列印（只提示，不擋；糾紛時比對兩邊）
+    const qrNote = era.paper ? '' : eraQrNote(input.qr!, now);
     const r = await record(serial, 0, ERA_SEAT);
-    if (!r.fresh) return done({ result: 'used', serial, label: eLabel, holderName: '', at: r.at, gate: r.gate, isEra: true });
-    return done({ result: 'ok', serial, label: eLabel, code: '', zoneName: '', side: '', holderName: '', holderId4: '', orderNo: '', manual: false, isEra: true, ...(era.paper ? { eraPaper: true as const } : {}) });
+    if (!r.fresh) {
+      const prevNote = r.raw ? eraQrNote(r.raw, new Date(r.at)) : '';
+      return done({ result: 'used', serial, label: eLabel, holderName: '', at: r.at, gate: r.gate, isEra: true, qrNote, prevQrNote: prevNote });
+    }
+    return done({ result: 'ok', qrNote, serial, label: eLabel, code: '', zoneName: '', side: '', holderName: '', holderId4: '', orderNo: '', manual: false, isEra: true, ...(era.paper ? { eraPaper: true as const } : {}) });
   }
   if (input.qr) {
     const q = readQr(await qrSecret(db), input.qr);

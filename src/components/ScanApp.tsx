@@ -10,7 +10,7 @@ const HELP_OPTS: [string, string][] = [['dispute', '有糾紛／已入場過'], 
 type Ok = { result: 'ok'; serial: string; label: string; code: string; zoneName: string; side: string; holderName: string; holderId4: string; orderNo: string; manual: boolean; isEra?: true; eraPaper?: true; giftPaper?: true };
 type Used = { result: 'used'; serial: string; label: string; holderName: string; at: string; gate: string; isEra?: true };
 type Bad = { result: 'invalid'; reason: string };
-type Res = (Ok | Used | Bad) & Cnt & { pItem?: string; pNote?: string };
+type Res = (Ok | Used | Bad) & Cnt & { pItem?: string; pNote?: string; qrNote?: string; prevQrNote?: string };
 type Found = { serial: string; label: string; holderName: string; holderId4: string; entered: string | null; paper?: number; note?: string };
 const when = (iso: string) => new Date(iso).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
 
@@ -193,12 +193,16 @@ export default function ScanApp({ token }: { token: string }) {
               <div className="scan-big">✓ {res.eraPaper ? '年代紙本票' : '年代票'}</div>
               <div className="scan-holder">{res.eraPaper ? '請看票上印的座位' : '請看對方手機上的座位'}</div>
               {res.eraPaper && <div className="scan-sub">票上若寫「貴賓券」，下次請改用搜尋排號（揪團贈席）</div>}
+              {res.qrNote && <div className="scan-sub" style={{ opacity: 0.85 }}>{res.qrNote}</div>}
             </>}
             {res.result === 'used' && res.isEra && <>
               <div className="scan-big">✗ 已入場過</div>
               <div className="scan-seat">年代票</div>
               <div className="scan-holder">已於 <b>{hhmm(res.at)}</b> 從 <b>{res.gate}</b> 入場</div>
-              <div className="scan-sub">可能是截圖或同一張票。請看對方手機上的座位，需要時請工作人員協助。</div>
+              {(res.qrNote || res.prevQrNote) && <div style={{ background: '#ffffff', color: '#1f2a44', borderRadius: 8, padding: '6px 10px', margin: '6px 0', fontSize: 15 }}>
+                這次：<b>{res.qrNote || '看不出'}</b><br />第一次入場：<b>{res.prevQrNote || '看不出'}</b>
+              </div>}
+              <div className="scan-sub">即時畫面通常才是真正的票主。請看對方手機上的座位，按「送協調」交給負責人。</div>
             </>}
             {res.result === 'ok' && res.giftPaper && <>
               <div className="scan-big">✓ 紙本贈席</div>
@@ -223,7 +227,7 @@ export default function ScanApp({ token }: { token: string }) {
               sentDispute === `${res.serial}|${res.at}` ? <div className="scan-sub" style={{ marginTop: 8, fontWeight: 700 }}>已送協調，請對方到旁邊稍等</div>
                 : <button className="scan-btn small" style={{ marginTop: 10, background: '#fff', color: '#b3261e' }} onClick={async (e) => {
                   e.stopPropagation();
-                  const ok = await sendHelp('dispute', '', { serial: res.serial, label: res.label, holder: res.holderName, prevAt: res.at, prevGate: res.gate });
+                  const ok = await sendHelp('dispute', '', { serial: res.serial, label: res.label, holder: res.holderName, prevAt: res.at, prevGate: res.gate, ...(res.qrNote ? { thisQr: res.qrNote } : {}), ...(res.prevQrNote ? { prevQr: res.prevQrNote } : {}) });
                   if (ok) setSentDispute(`${res.serial}|${res.at}`);
                 }}>送協調（通知負責人）</button>
             )}

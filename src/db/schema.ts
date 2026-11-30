@@ -273,6 +273,7 @@ export const checkin = pgTable('checkin', {
   seatId: text('seat_id').notNull(),
   gateId: integer('gate_id'),
   manual: boolean('manual').notNull().default(false), // 手動輸入序號或搜尋入場（非掃描）
+  raw: text('raw').notNull().default(''), // 掃到的 QR 原文（年代票看得出是即時畫面還是截圖，11-30）
   at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({ serial: uniqueIndex('checkin_serial_idx').on(t.eventId, t.serial) }));
 

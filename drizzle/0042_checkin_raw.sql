@@ -1,0 +1,1 @@
+ALTER TABLE "checkin" ADD COLUMN "raw" text DEFAULT '' NOT NULL;
