@@ -194,6 +194,10 @@ export async function scan(db: Db, token: string, input: { qr?: string; serial?:
     return done({ result: 'ok', serial, label: label2, code: row.code, zoneName: '揪團贈席・紙本', side: '', holderName: row.group, holderId4: '', orderNo: `劃位序 ${row.no}`, manual: true, giftPaper: true });
   }
 
+  // 驗票報到 QR（負責人「顯示 QR」）被拿來用驗票頁掃
+  if (input.qr && /\/h\/[A-Za-z0-9_-]{6,}\s*$/.test(input.qr.trim())) {
+    return done({ result: 'invalid', reason: '這是驗票報到的 QR，不是門票。請新人用手機的「相機 App」掃，不是用驗票頁掃。' });
+  }
   let serial: string;
   // 年代票（電子、紙本）：掃到就計數（同一張只算一次），不分樓層（11-25 使用者）
   const era = input.qr ? parseEraQr(input.qr) : null;

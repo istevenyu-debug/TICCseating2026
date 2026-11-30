@@ -377,3 +377,44 @@ describe('年代 QR 時間：即時畫面還是截圖', () => {
     expect(a.label).toContain('第一次：截圖或列印');
   });
 });
+
+describe('一次性交接 QR（現場新人）', () => {
+  it('5 分鐘、只能用一次；填姓名手機才拿到連結；原本有人就換新連結；不會被寄信；用驗票頁掃會提示用相機', async () => {
+    const { createHandoff, handoffInfo, redeemHandoff } = await import('@/lib/crew');
+    await saveLead(db, 'admin', { name: '林', email: 'lead@example.com', lineId: '' });
+    const l = await getLead(db);
+    await crewSignup(db, l.joinToken, { name: '舊人', email: 'old@x.co', phone: '0912345678' });
+    let st = await leadState(db, l.token, BASE);
+    const gid = st.positions.find((p) => p.name === '4F左-A')!.id;
+    await leadAction(db, l.token, { action: 'assign', gateId: gid, crewId: st.crew[0].id }, BASE);
+    await gateInfo(db, tok['4F左-A']); // 舊人打開過
+    const now = new Date('2026-12-09T17:30:00+08:00');
+    const h = await createHandoff(db, 1, 'lead', gid, BASE, now);
+    expect(h).toMatchObject({ gate: '4F左-A', replaces: '舊人' });
+    const code = h.url.split('/h/')[1];
+    expect((await handoffInfo(db, code, now)).gate).toBe('4F左-A');
+    expect(await msg(redeemHandoff(db, code, { name: '', phone: '0911' }, now))).toContain('姓名');
+    expect(await msg(redeemHandoff(db, code, { name: '新人', phone: '0911' }, now))).toContain('手機');
+    expect(await msg(redeemHandoff(db, code, { name: '新人', phone: '0911222333' }, new Date(now.getTime() + 6 * 60_000)))).toContain('過期');
+    const r = await redeemHandoff(db, code, { name: '新人', phone: '0911222333' }, new Date(now.getTime() + 60_000));
+    expect(r.gate).toBe('4F左-A');
+    expect(r.token).not.toBe(tok['4F左-A']);
+    expect(await msg(gateInfo(db, tok['4F左-A']))).toContain('不存在');
+    expect((await gateInfo(db, r.token)).gate).toBe('4F左-A');
+    expect(await msg(redeemHandoff(db, code, { name: '別人', phone: '0911222444' }, new Date(now.getTime() + 90_000)))).toContain('用過');
+    st = await leadState(db, l.token, BASE);
+    expect(st.crew.find((c) => c.name === '新人')).toMatchObject({ gateId: gid, walkin: true, email: '', phone: '0911222333' });
+    expect(st.crew.find((c) => c.name === '舊人')!.gateId).toBeNull();
+    const pv = await leadAction(db, l.token, { action: 'mail.preview' }, BASE) as { send: unknown[] };
+    expect(pv.send).toHaveLength(0);
+    // 用驗票頁掃到報到 QR
+    expect(await scan(db, tok['4F左-B'], { qr: h.url }, after)).toMatchObject({ result: 'invalid', reason: expect.stringContaining('相機') });
+    // 沒人、沒開過的位置：連結不換
+    await leadAction(db, l.token, { action: 'pos.add', names: ['5F右-A'] }, BASE);
+    st = await leadState(db, l.token, BASE);
+    const g5 = (await (await import('@/lib/ticket')).listGates(db)).find((g) => g.name === '5F右-A')!;
+    const h2 = await createHandoff(db, 1, 'lead', g5.id, BASE, now);
+    const r2 = await redeemHandoff(db, h2.url.split('/h/')[1], { name: '第二位', phone: '0911222555' }, now);
+    expect(r2.token).toBe(g5.token);
+  });
+});

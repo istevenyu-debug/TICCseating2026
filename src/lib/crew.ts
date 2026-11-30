@@ -248,7 +248,7 @@ export async function leadState(db: Db, token: string, auth: CrewAuth, base: str
       const n = notifs.find((x) => x.id === c.mailNotifId);
       const url = g ? `${base}/scan/${g.token}` : '';
       return {
-        id: c.id, name: c.name, email: c.email, phone: c.phone, friend: c.friend, gateId: c.gateId, gateName: g?.name ?? '',
+        id: c.id, name: c.name, email: isWalkin(c.email) ? '' : c.email, walkin: isWalkin(c.email), phone: c.phone, friend: c.friend, gateId: c.gateId, gateName: g?.name ?? '',
         mail: n ? { status: n.status, error: n.error ?? '', at: (n.at ?? n.created).toISOString() } : null,
         mailStale: !!c.mailNotifId && (!g || c.mailedGate !== sentKey(g)),
         lineAt: c.lineAt?.toISOString() ?? null,
@@ -299,6 +299,7 @@ export type LeadAction =
   | { action: 'line'; crewId: number }
   | { action: 'crew.remove'; crewId: number }
   | { action: 'crew.edit'; crewId: number; name: string; email: string; phone: string }
+  | { action: 'pos.handoff'; gateId: number }
   | { action: 'notice.post'; text: string; target: string }
   | { action: 'notice.delete'; id: number }
   | { action: 'help.status'; id: number; status: 'open' | 'doing' | 'done' };
@@ -328,6 +329,7 @@ export async function leadAction(db: Db, token: string, auth: CrewAuth, a: LeadA
       await db.insert(t.auditLog).values({ actor, action: 'gate_update', target: `gate:${a.gateId}`, detail: JSON.stringify({ renewToken: true }) });
       return { ok: true };
     }
+    case 'pos.handoff': return createHandoff(db, ev.id, actor, a.gateId, base);
     case 'notice.post': return postNotice(db, ev.id, actor, a.text, a.target);
     case 'notice.delete': return deleteNotice(db, ev.id, actor, a.id);
     case 'help.status': return setHelpStatus(db, ev.id, actor, a.id, a.status);
@@ -417,9 +419,10 @@ export async function leadAction(db: Db, token: string, auth: CrewAuth, a: LeadA
     }
     case 'crew.edit': {
       const c = await crewOf(a.crewId);
-      const email = cleanEmail(a.email);
+      // 現場報到的人沒有 Email：留空就維持原樣
+      const email = isWalkin(c.email) && !a.email.trim() ? c.email : cleanEmail(a.email);
       if (!clean(a.name)) throw new BookingError('INVALID', '請填姓名');
-      if (!isValidEmail(email)) throw new BookingError('INVALID', 'Email 格式不正確');
+      if (!isWalkin(email) && !isValidEmail(email)) throw new BookingError('INVALID', 'Email 格式不正確');
       const [dup] = await db.select().from(t.crew).where(and(eq(t.crew.eventId, ev.id), eq(t.crew.email, email)));
       if (dup && dup.id !== c.id) throw new BookingError('INVALID', '這個 Email 已經有另一位志工');
       // Email 改了：要重寄（清掉寄信紀錄）
@@ -428,4 +431,61 @@ export async function leadAction(db: Db, token: string, auth: CrewAuth, a: LeadA
       return { ok: true };
     }
   }
+}
+
+/* ---------- 一次性交接 QR（現場新人、工讀生） ---------- */
+
+export const HANDOFF_MIN = 5;
+export const isWalkin = (email: string) => email.startsWith('walkin-');
+
+/** 負責人「顯示 QR」：這個位置的一次性交接碼（5 分鐘、只能用一次） */
+export async function createHandoff(db: Db, eventId: number, actor: string, gateId: number, base: string, now = new Date()) {
+  const [g] = await db.select().from(t.gate).where(and(eq(t.gate.id, gateId), eq(t.gate.eventId, eventId)));
+  if (!g) throw new BookingError('NOT_FOUND', '找不到這個位置');
+  if (!g.active) throw new BookingError('INVALID', '這個位置已停用，請先啟用');
+  const code = randomBytes(9).toString('base64url');
+  const expiresAt = new Date(now.getTime() + HANDOFF_MIN * 60_000);
+  await db.insert(t.gateHandoff).values({ eventId, code, gateId, expiresAt, by: actor, createdAt: now });
+  const [c] = await db.select().from(t.crew).where(and(eq(t.crew.gateId, gateId), eq(t.crew.removed, false)));
+  return { url: `${base}/h/${code}`, gate: g.name, expiresAt: expiresAt.toISOString(), replaces: c?.name ?? null };
+}
+
+async function handoffOf(db: Db, code: string, now: Date) {
+  const [h] = await db.select().from(t.gateHandoff).where(eq(t.gateHandoff.code, String(code).slice(0, 40)));
+  if (!h) throw new BookingError('LINK_NOT_FOUND', '這個 QR 不存在，請負責人重新顯示 QR。');
+  if (h.usedAt) throw new BookingError('INVALID', '這個 QR 已經用過了。請負責人再按一次「顯示 QR」。');
+  if (h.expiresAt <= now) throw new BookingError('INVALID', '這個 QR 已過期（5 分鐘）。請負責人再按一次「顯示 QR」。');
+  const [g] = await db.select().from(t.gate).where(eq(t.gate.id, h.gateId));
+  if (!g || !g.active) throw new BookingError('INVALID', '這個位置已停用，請聯絡負責人。');
+  return { h, g };
+}
+
+export async function handoffInfo(db: Db, code: string, now = new Date()) {
+  const { g } = await handoffOf(db, code, now);
+  const ev = await ev0(db);
+  return { event: ev.name, gate: g.name };
+}
+
+/** 新人填姓名、手機 → 用掉交接碼 → 排到這個位置；原本有人（或連結開過）就換新連結，舊的立即失效 */
+export async function redeemHandoff(db: Db, code: string, v: { name: string; phone: string }, now = new Date()) {
+  const name = clean(v.name, 40);
+  const phone = String(v.phone ?? '').replace(/[^\d+]/g, '').slice(0, 20);
+  if (!name) throw new BookingError('INVALID', '請填姓名');
+  if (phone.replace(/\D/g, '').length < 8) throw new BookingError('INVALID', '請填手機號碼');
+  const { h, g } = await handoffOf(db, code, now);
+  return db.transaction(async (tx) => {
+    const used = await tx.update(t.gateHandoff).set({ usedAt: now }).where(and(eq(t.gateHandoff.id, h.id), sql`${t.gateHandoff.usedAt} is null`)).returning({ id: t.gateHandoff.id });
+    if (!used.length) throw new BookingError('INVALID', '這個 QR 已經用過了。請負責人再按一次「顯示 QR」。');
+    const [prev] = await tx.select().from(t.crew).where(and(eq(t.crew.gateId, g.id), eq(t.crew.removed, false)));
+    if (prev) await tx.update(t.crew).set({ gateId: null, updatedAt: now }).where(eq(t.crew.id, prev.id));
+    let token = g.token;
+    if (prev || g.openedAt) {
+      token = newToken();
+      await tx.update(t.gate).set({ token, openedAt: null, seenAt: null }).where(eq(t.gate.id, g.id));
+    }
+    const [c] = await tx.insert(t.crew).values({ eventId: h.eventId, code: randomBytes(9).toString('base64url'), name, email: `walkin-${h.code}`, phone, gateId: g.id, createdAt: now, updatedAt: now }).returning({ id: t.crew.id });
+    await tx.update(t.gateHandoff).set({ crewId: c.id }).where(eq(t.gateHandoff.id, h.id));
+    await tx.insert(t.auditLog).values({ actor: `現場報到:${name}`, action: 'crew_handoff', target: `gate:${g.id}`, detail: JSON.stringify({ gate: g.name, phone, replaced: prev?.name ?? '', renewed: token !== g.token }) });
+    return { token, gate: g.name };
+  });
 }

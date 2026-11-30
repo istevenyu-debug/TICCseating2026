@@ -637,3 +637,16 @@ export const checkinAttempt = pgTable('checkin_attempt', {
   manual: boolean('manual').notNull().default(false),
   at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+/** 驗票連結一次性交接 QR（負責人「顯示 QR」→ 新人用相機掃 → 填姓名電話 → 拿到這個位置的驗票連結）；5 分鐘、只能用一次 */
+export const gateHandoff = pgTable('gate_handoff', {
+  id: serial('id').primaryKey(),
+  eventId: integer('event_id').notNull().references(() => event.id),
+  code: text('code').notNull(),
+  gateId: integer('gate_id').notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  usedAt: timestamp('used_at', { withTimezone: true }),
+  crewId: integer('crew_id'),
+  by: text('by').notNull().default(''),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({ code: uniqueIndex('gate_handoff_code_idx').on(t.code) }));

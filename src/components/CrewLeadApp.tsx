@@ -1,11 +1,12 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import QRCode from 'qrcode';
 
 type Pos = { id: number; name: string; active: boolean; crewId: number | null; crewName: string; openedAt: string | null; seenAt: string | null; online: boolean; here: number; prac: number; pracAll: number; kinds: string[];
   done: string[]; realScans: { at: string; kind: string; label: string; result: string; reason: string }[] };
 type Crew = {
-  id: number; name: string; email: string; phone: string; friend: boolean; gateId: number | null; gateName: string;
+  id: number; name: string; email: string; walkin?: boolean; phone: string; friend: boolean; gateId: number | null; gateName: string;
   mail: { status: string; error: string; at: string } | null; mailStale: boolean; lineAt: string | null; line: string; createdAt: string;
 };
 type Notice = { id: number; text: string; by: string; at: string; target: string; targetLabel: string; read: number; total: number; unread: string[] };
@@ -41,6 +42,11 @@ export default function CrewLeadApp({ token }: { token: string }) {
   const [nText, setNText] = useState('');
   const [nTarget, setNTarget] = useState('all');
   const [showDone, setShowDone] = useState(false);
+  const [qr, setQr] = useState<{ gateId: number; gate: string; url: string; img: string; expiresAt: string; replaces: string | null } | null>(null);
+  const showQr = async (gateId: number) => {
+    const r = await act<{ url: string; gate: string; expiresAt: string; replaces: string | null }>({ action: 'pos.handoff', gateId });
+    if (r) setQr({ gateId, ...r, img: await QRCode.toDataURL(r.url, { margin: 1, width: 600 }) });
+  };
   const [standalone, setStandalone] = useState(true);
   const [needAuth, setNeedAuth] = useState(false);
   const tkKey = `crew-tk:${token}`;
@@ -75,6 +81,7 @@ export default function CrewLeadApp({ token }: { token: string }) {
 
   if (fatal) return <main className="wrap" style={{ maxWidth: 520, padding: 16 }}><div className="card"><h2>無法開啟</h2><p>{fatal}</p></div></main>;
   if (needAuth) return <Verify url={url} tkKey={tkKey} onDone={() => { setNeedAuth(false); load(); }} />;
+  if (qr) return <QrOverlay qr={qr} onAgain={() => showQr(qr.gateId)} onClose={() => { setQr(null); load(); }} />;
   if (!st) return <main className="wrap" style={{ maxWidth: 520, padding: 16 }}><div className="card">載入中…</div></main>;
 
   const assigned = st.crew.filter((c) => c.gateId);
@@ -135,7 +142,7 @@ export default function CrewLeadApp({ token }: { token: string }) {
             {st.crew.map((c) => (
               <div key={c.id} style={{ borderTop: `1px solid ${C.line}`, padding: '8px 0', display: 'flex', justifyContent: 'space-between', gap: 8 }}>
                 <div style={{ minWidth: 0 }}>
-                  <b>{c.name}</b>{c.gateName && <span className="pill" style={{ marginLeft: 6, color: C.ok }}>{c.gateName}</span>}
+                  <b>{c.name}</b>{c.walkin && <span className="pill" style={{ marginLeft: 6 }}>現場報到</span>}{c.gateName && <span className="pill" style={{ marginLeft: 6, color: C.ok }}>{c.gateName}</span>}
                   <div className="small muted" style={{ wordBreak: 'break-all' }}><a href={`tel:${c.phone}`}>{c.phone}</a>・{c.email}</div>
                   <div className="small" style={{ color: c.friend ? C.ok : C.muted }}>{c.friend ? '已按加好友' : '還沒按加好友'}</div>
                 </div>
@@ -166,6 +173,7 @@ export default function CrewLeadApp({ token }: { token: string }) {
                   <option value="">（未分配）</option>
                   {[...st.crew.filter((c) => c.gateId === p.id), ...free].map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                 </select>
+                <button className="btn small" disabled={busy} title="現場新人用相機掃" onClick={() => showQr(p.id)}>QR</button>
               </div>
             ))}
             <form className="row" style={{ marginTop: 10 }} onSubmit={async (e) => {
@@ -177,6 +185,7 @@ export default function CrewLeadApp({ token }: { token: string }) {
               <button className="btn" disabled={busy || !newPos.trim()}>新增</button>
             </form>
             {!editPos && st.positions.some((p) => !p.active) && <p className="small muted">已停用：{st.positions.filter((p) => !p.active).map((p) => p.name).join('、')}</p>}
+            <p className="small muted">「QR」：現場新人用手機<b>相機 App</b> 掃，填姓名手機就拿到這個位置的驗票連結（5 分鐘內、只能用一次）。</p>
             <p className="small muted" style={{ marginBottom: 0 }}>建議一門兩人：A 專門掃 QR，B 處理貴賓券、問題票。換人時，若舊的人已經拿到連結，系統會自動換新連結（舊的立即失效）。</p>
           </div>
           {!!free.length && <div className="card"><h2>還沒分配 {free.length} 人</h2><div className="small">{free.map((c) => c.name).join('、')}</div></div>}
@@ -212,7 +221,7 @@ export default function CrewLeadApp({ token }: { token: string }) {
                     <span><b>{c.name}</b>・{c.gateName}</span>
                     <span className="row" style={{ flexWrap: 'nowrap' }}>
                       <a className="btn small pri" href={lineShare(c.line)} onClick={() => { act({ action: 'line', crewId: c.id }); }}>LINE</a>
-                      <button className="btn small" disabled={busy} onClick={() => twice(`m${c.id}`, () => act({ action: 'mail.one', crewId: c.id }, `已重寄給 ${c.name}`))}>{sure === `m${c.id}` ? '確定寄？' : c.mail ? '重寄' : '寄信'}</button>
+                      {!c.walkin && <button className="btn small" disabled={busy} onClick={() => twice(`m${c.id}`, () => act({ action: 'mail.one', crewId: c.id }, `已重寄給 ${c.name}`))}>{sure === `m${c.id}` ? '確定寄？' : c.mail ? '重寄' : '寄信'}</button>}
                     </span>
                   </div>
                   <div className="small" style={{ color: m.c }}>{m.t}</div>
@@ -326,7 +335,10 @@ export default function CrewLeadApp({ token }: { token: string }) {
                     </div>
                     {c && <a className="small" href={`tel:${c.phone}`}>打電話 {c.phone}</a>}
                   </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <button className="btn small pri" disabled={busy} onClick={() => showQr(p.id)}>顯示 QR</button>
                   <button className="btn small" disabled={busy} onClick={() => twice(`r${p.id}`, () => act({ action: 'pos.renew', gateId: p.id }, `已換新 ${p.name} 的連結，舊的立即失效。請到「發送」重寄或用 LINE 傳。`))}>{sure === `r${p.id}` ? '確定換新？' : '換新連結'}</button>
+                  </div>
                 </div>
               );
             })}
@@ -416,6 +428,29 @@ function Verify({ url, tkKey, onDone }: { url: string; tkKey: string; onDone: ()
           </form>
         )}
         {err && <div className="note err" style={{ marginTop: 10 }}>{err}</div>}
+      </div>
+    </main>
+  );
+}
+
+/** 一次性交接 QR（全螢幕）：新人用相機 App 掃；5 分鐘倒數 */
+function QrOverlay({ qr, onAgain, onClose }: { qr: { gate: string; img: string; expiresAt: string; replaces: string | null }; onAgain: () => void; onClose: () => void }) {
+  const [left, setLeft] = useState(0);
+  useEffect(() => {
+    const tick = () => setLeft(Math.max(0, Math.round((new Date(qr.expiresAt).getTime() - Date.now()) / 1000)));
+    tick(); const i = setInterval(tick, 1000); return () => clearInterval(i);
+  }, [qr.expiresAt]);
+  return (
+    <main style={{ minHeight: '100vh', background: '#fff', display: 'flex', flexDirection: 'column', alignItems: 'center', padding: '20px 16px', gap: 10, textAlign: 'center' }}>
+      <div style={{ fontSize: 15, color: '#6b7488' }}>驗票報到</div>
+      <div style={{ fontSize: 30, fontWeight: 700, color: '#1f2a44' }}>{qr.gate}</div>
+      <img src={qr.img} alt={`${qr.gate} 驗票報到 QR`} style={{ width: 'min(86vw, 360px)', height: 'auto', opacity: left ? 1 : 0.15 }} />
+      {left ? <div style={{ fontSize: 16 }}>請新人用手機<b>相機 App</b> 掃（不要用 LINE 掃）<br /><span style={{ color: '#854f0b' }}>{Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')} 內有效・只能用一次</span></div>
+        : <div style={{ fontSize: 16, color: '#a32d2d' }}>已過期，請按「重新產生」</div>}
+      {qr.replaces && <div className="small" style={{ color: '#a32d2d' }}>這個位置目前是 {qr.replaces}。新人報到後會換成新人，{qr.replaces} 的連結會失效。</div>}
+      <div className="row" style={{ justifyContent: 'center' }}>
+        <button className="btn" onClick={onAgain}>重新產生</button>
+        <button className="btn pri" onClick={onClose}>完成</button>
       </div>
     </main>
   );
