@@ -9,7 +9,7 @@ export const viewport: Viewport = { width: 'device-width', initialScale: 1 };
 const PAGES: { no: 1 | 2 | 3; title: string; lead: string }[] = [
   { no: 1, title: '第 1 頁：四種可以進場的票', lead: '掃完都是綠色（貴賓券例外：不掃，用搜尋）。' },
   { no: 2, title: '第 2 頁：異議情況', lead: '掃完都是紅色。看懂紅色畫面寫什麼，照「你要做」那欄處理。' },
-  { no: 3, title: '第 3 頁：驗不了的時候', lead: 'QR 掃不到、沒帶票，改用打字。' },
+  { no: 3, title: '第 3 頁：驗不了的時候、求助與公告', lead: 'QR 掃不到、沒帶票，改用打字；要幫忙按求助；看到公告按知道了。' },
 ];
 
 /**
@@ -86,6 +86,8 @@ function Item({ x, svg }: { x: PracticeItem; svg: string }) {
     <div className="it">
       {x.card === 'vip-paper' ? <div className="card vip"><b>貴賓券</b>3 樓<br />{PRACTICE_SEAT.row} 排 {PRACTICE_SEAT.seat} 號<br /><span style={{ fontSize: 14 }}>（練習用，沒有 QR）</span></div>
         : x.card === 'no-ticket' ? <div className="card nt"><b style={{ fontSize: 22 }}>沒帶票</b>姓名：{PRACTICE_NAME}<br />手機沒電、找不到信</div>
+        : x.card === 'help' ? <div className="card nt"><b style={{ fontSize: 22 }}>求助負責人</b>不用掃<br />在驗票頁下方按按鈕</div>
+        : x.card === 'notice' ? <div className="card vip" style={{ background: '#fff4c2' }}><b>公告</b>不用掃<br />看完按「知道了」</div>
         : <div className={`q${x.tiny ? ' tiny' : ''}`}><span dangerouslySetInnerHTML={{ __html: svg }} />{x.tiny && <span className="ser">序號 {x.serial}</span>}</div>}
       <div>
         <span className="no">{x.id}</span>

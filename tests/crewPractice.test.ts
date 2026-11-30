@@ -61,7 +61,7 @@ describe('練習模式：正式驗票時間前只算練習', () => {
     const A = tok['4F左-A'];
     const s = (q: string) => scan(db, A, { qr: q }, before);
     expect(await s(QR['1-1'])).toMatchObject({ result: 'ok', practice: true, pItem: '1-1', pNote: expect.stringContaining('正確') });
-    expect(await s(QR['1-2'])).toMatchObject({ result: 'ok', isEra: true, pItem: '1-2' });
+    expect(await s(QR['1-2'])).toMatchObject({ result: 'ok', isEra: true, pItem: '1-2', qrNote: expect.stringContaining('截圖或列印') });
     expect(await s(QR['1-3'])).toMatchObject({ result: 'ok', isEra: true, eraPaper: true, pItem: '1-3' });
     const f = await searchTickets(db, A, '99-1', before);
     expect(f[0]).toMatchObject({ paper: -1 });
@@ -330,6 +330,10 @@ describe('公告、求助、紅色紀錄', () => {
     st = await leadState(db, l.token, BASE);
     expect(st.openHelps).toBe(2);
     expect(st.helps[1]).toMatchObject({ kind: 'dispute', by: '甲', practice: true, ticket: { holder: '王大明' } });
+    // 練習 3-3（送過求助）、3-4（讀過公告）
+    expect(st.positions.find((p) => p.name === '4F左-A')!.done).toEqual(expect.arrayContaining(['3-3', '3-4']));
+    expect(st.positions.find((p) => p.name === '4F左-B')!.done).not.toContain('3-3');
+    expect(st.practiceItems).toHaveLength(12);
     await leadAction(db, l.token, { action: 'help.status', id: st.helps[0].id, status: 'done' }, BASE);
     expect((await leadState(db, l.token, BASE)).openHelps).toBe(1);
     expect((await gateInfo(db, tok['4F左-A'], before)).helps[0]).toMatchObject({ kind: 'wristband', status: 'done' });

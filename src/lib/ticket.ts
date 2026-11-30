@@ -261,7 +261,7 @@ async function practiceTicket(id: PracticeId, gateName: string, now: Date, recor
     setLabel(`${label}（練習）`);
     const r = await record(serial, 0, ERA_SEAT);
     if (!r.fresh) return { result: 'used', serial, label, holderName: '', at: r.at, gate: r.gate, isEra: true };
-    return { result: 'ok', serial, label, code: '', zoneName: '', side: '', holderName: '', holderId4: '', orderNo: '', manual: false, isEra: true, ...(paper ? { eraPaper: true as const } : {}) };
+    return { result: 'ok', serial, label, code: '', zoneName: '', side: '', holderName: '', holderId4: '', orderNo: '', manual: false, isEra: true, ...(paper ? { eraPaper: true as const } : { qrNote: '截圖或列印（練習單上的畫面）' }) };
   };
   switch (id) {
     case '1-1': return ours('PRAC-1-1', '2 樓 第 5 排 12 號', PRACTICE_NAME, false);
@@ -287,6 +287,7 @@ async function practiceTicket(id: PracticeId, gateName: string, now: Date, recor
     case '2-4': setLabel('年代轉贈待接收'); return { result: 'invalid', reason: '年代票：轉贈尚未接收。請收票的人先在年代 App 按「接收票券」，再出示 QR。' };
     case '3-1': return ours('PRAC-3-1', '2 樓 第 7 排 3 號', PRACTICE_NAME, true);
     case '3-2': return ours('PRAC-3-2', '2 樓 第 8 排 1 號', PRACTICE_NAME, true);
+    case '3-3': case '3-4': return { result: 'invalid', reason: '這題不用掃' };
   }
 }
 

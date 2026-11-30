@@ -221,6 +221,8 @@ export async function leadState(db: Db, token: string, auth: CrewAuth, base: str
   // 練習：每個位置做過哪幾題、掃過哪些真的票（負責人在會議中核對）
   const pRows = await db.select({ g: t.checkinPractice.gateId, item: t.checkinPractice.item, kind: t.checkinPractice.kind, label: t.checkinPractice.label, result: t.checkinPractice.result, reason: t.checkinPractice.reason, at: t.checkinPractice.at })
     .from(t.checkinPractice).where(eq(t.checkinPractice.eventId, ev.id)).orderBy(sql`${t.checkinPractice.id} desc`).limit(2000);
+  const helpGates = new Set((await db.select({ g: t.crewHelp.gateId }).from(t.crewHelp).where(eq(t.crewHelp.eventId, ev.id))).map((x) => x.g));
+  const readGates = new Set((await db.select({ g: t.crewNoticeRead.gateId }).from(t.crewNoticeRead)).map((x) => x.g));
   const notifIds = crew.map((c) => c.mailNotifId).filter((x): x is number => !!x);
   const notifs = notifIds.length ? await db.select({ id: t.notification.id, status: t.notification.status, error: t.notification.error, at: t.notification.sentAt, created: t.notification.createdAt }).from(t.notification).where(inArray(t.notification.id, notifIds)) : [];
   const positions = gates.map((g) => {
@@ -231,7 +233,8 @@ export async function leadState(db: Db, token: string, auth: CrewAuth, base: str
       openedAt: g.openedAt?.toISOString() ?? null, seenAt: g.seenAt?.toISOString() ?? null,
       online: !!g.seenAt && now.getTime() - g.seenAt.getTime() < ONLINE_MS,
       here: real.find((x) => x.g === g.id)?.n ?? 0, prac: p?.n ?? 0, pracAll: p?.all ?? 0, kinds: (p?.kinds ?? []).filter(Boolean),
-      done: [...new Set(pRows.filter((r) => r.g === g.id && r.item).map((r) => r.item))].sort(),
+      // 3-3 送過求助、3-4 讀過公告（不是掃描，看求助與已讀紀錄）
+      done: [...new Set([...pRows.filter((r) => r.g === g.id && r.item).map((r) => r.item), ...(helpGates.has(g.id) ? ['3-3'] : []), ...(readGates.has(g.id) ? ['3-4'] : [])])].sort(),
       realScans: pRows.filter((r) => r.g === g.id && !r.item).slice(0, 15).map((r) => ({ at: r.at.toISOString(), kind: r.kind, label: r.label, result: r.result, reason: r.reason })),
     };
   });
