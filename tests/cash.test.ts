@@ -12,6 +12,8 @@ import { salesOverview } from '@/lib/sales';
 import { boardData } from '@/lib/checkinBoard';
 import { ticketMail } from '@/lib/notify';
 import { listPreorders } from '@/lib/preorder';
+import { createGates, listGates, scan, searchTickets } from '@/lib/ticket';
+import { setLiveAt } from '@/lib/practice';
 
 let db: Db;
 const msg = (p: Promise<unknown>) => p.then(() => '', (e: Error) => e.message);
@@ -73,5 +75,18 @@ describe('現金購票（12-01）', () => {
     const inv = await db.select().from(t.invoice).where(eq(t.invoice.preorderId, r.preorderId));
     expect(inv).toHaveLength(1);
     expect(inv[0].amount).toBe(6000);
+  });
+
+  it('三樓兩側的票，對方拿年代貴賓券來：驗票頁搜排號找得到我們這一席，按入場後 QR 就變已入場（不會一席兩人）', async () => {
+    await setLiveAt(db, 'test', '2020-01-01T00:00:00Z');
+    await createGates(db, 'admin', ['3F']);
+    const tok = (await listGates(db))[0].token;
+    const [sd] = await db.select({ id: t.venueSeat.id, rowNo: t.venueSeat.rowNo, seatNo: t.venueSeat.seatNo }).from(t.venueSeat).where(and(eq(t.venueSeat.floor, '3F'), eq(t.venueSeat.block, 'R2'))).limit(1);
+    await cashSale(db, '網管', { ...base, name: '陳小姐', seatIds: [sd.id] });
+    const f = await searchTickets(db, tok, `${sd.rowNo}-${parseInt(sd.seatNo, 10)}`);
+    expect(f).toHaveLength(1);
+    expect([f[0].holderName, f[0].entered, f[0].note]).toEqual(['陳小姐', null, expect.stringContaining('貴賓券')]);
+    expect(await scan(db, tok, { serial: f[0].serial })).toMatchObject({ result: 'ok', manual: true });
+    expect((await searchTickets(db, tok, `${sd.rowNo}排${parseInt(sd.seatNo, 10)}號`))[0].entered).not.toBeNull();
   });
 });

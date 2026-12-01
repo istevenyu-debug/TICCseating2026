@@ -333,6 +333,18 @@ export async function searchTickets(db: Db, token: string, q: string, now = new 
     ? await db.select().from(t.checkin).where(and(eq(t.checkin.eventId, g.eventId), inArray(t.checkin.serial, giftSerials))) : [];
   for (const x of giftOut) x.entered = practice ? null : giftUsed.find((u) => u.serial === x.serial)?.at.toISOString() ?? null;
   if (seatQ) {
+    // 三樓兩側原本的贈票區，年代也印了貴賓券：現在是我們的票（現金購票、公益、網紅…）但對方拿貴賓券來（12-01）。
+    // 搜排號也找得到我們這一席，核對後按「入場」＝記我們的序號（寄給後台的 QR 就變已入場，不會一席兩人）
+    const mine = (await db.select({ orderId: t.orderSeat.orderId, seatId: t.orderSeat.seatId, seatNo: t.venueSeat.seatNo }).from(t.orderSeat)
+      .innerJoin(t.orders, eq(t.orders.id, t.orderSeat.orderId)).innerJoin(t.venueSeat, eq(t.venueSeat.id, t.orderSeat.seatId))
+      .where(and(eq(t.orders.eventId, g.eventId), eq(t.orders.status, 'paid'), eq(t.venueSeat.floor, '3F'), eq(t.venueSeat.rowNo, seatQ.row))))
+      .filter((m) => parseInt(m.seatNo, 10) === seatQ.seat);
+    if (mine.length) {
+      const { tickets } = await ticketData(db, [...new Set(mine.map((m) => m.orderId))]);
+      const tk = tickets.filter((x) => mine.some((m) => m.orderId === x.orderId && m.seatId === x.seatId));
+      const used = practice ? [] : await db.select().from(t.checkin).where(and(eq(t.checkin.eventId, g.eventId), inArray(t.checkin.serial, tk.map((x) => x.serial).concat('-'))));
+      giftOut.unshift(...tk.map((x) => ({ serial: x.serial, label: x.label, holderName: x.holderName, holderId4: x.holderId4, entered: used.find((u) => u.serial === x.serial)?.at.toISOString() ?? null, note: '貴賓券（年代紙本）也可：核對姓名後按「入場」' })));
+    }
     if (practice && seatQ.row === PRACTICE_SEAT.row && seatQ.seat === PRACTICE_SEAT.seat) {
       giftOut.unshift({ serial: 'JGP-PRAC', label: PRACTICE_SEAT.label, holderName: PRACTICE_SEAT.group, holderId4: '', entered: null, paper: -1, note: '紙本贈席・貴賓券（練習）' });
     }
