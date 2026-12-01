@@ -3495,7 +3495,7 @@ function Vips() {
 
 /* ---------- 現金購票（12-01）：後台直接劃位、收現金；QR 寄給自己 ---------- */
 type CashMap = { free: number; zones: { id: number; name: string; color: string; gift: boolean }[]; seats: { id: string; floor: string; label: string; status: string; zoneId: number }[] };
-type CashRow = { no: string; name: string; amount: number; receiver: string; by: string; at: string; seats: string[]; status: string; invoice: string; note: string };
+type CashRow = { orderId: number; no: string; name: string; amount: number; receiver: string; by: string; at: string; seats: string[]; status: string; invoice: string; note: string };
 function CashSale() {
   const { st, act, setMsg } = useAdmin();
   const [open, setOpen] = useState(false);
@@ -3508,6 +3508,7 @@ function CashSale() {
   const [sure, setSure] = useState(false);
   const [err, setErr] = useState('');
   const [done, setDone] = useState('');
+  const [printId, setPrintId] = useState(0);
   useEffect(() => { try { const m = localStorage.getItem('cash:mailTo'); const r = localStorage.getItem('cash:receiver'); setF((x) => ({ ...x, mailTo: m ?? '', receiver: r ?? st.user.displayName ?? '' })); } catch { /* 略過 */ } }, [st.user.displayName]);
   if (st.user.role !== 'admin') return null;
   const post = async <T,>(body: Record<string, unknown>): Promise<{ ok: true; data: T } | { ok: false; message: string }> =>
@@ -3524,7 +3525,7 @@ function CashSale() {
   async function submit() {
     if (!sure) { setSure(true); return; }
     setSure(false); setBusy(true); setErr(''); setDone('');
-    const r = await post<{ orderNo: string; seats: string; to: string; n: number; invoice: { status: string; invoiceNo?: string; error?: string | null } | null }>({
+    const r = await post<{ orderId: number; orderNo: string; seats: string; to: string; n: number; invoice: { status: string; invoiceNo?: string; error?: string | null } | null }>({
       action: 'cash.sale', seatIds: pick, name: f.name, phone: f.phone, email: f.email, amount, receiver: f.receiver, memo: f.memo, mailTo: f.mailTo,
       inv: { type: f.inv, code: f.code, title: f.title, email: f.invEmail },
     });
@@ -3532,6 +3533,7 @@ function CashSale() {
     if (!r.ok) { setErr(r.message); await refresh(); return; }
     try { localStorage.setItem('cash:mailTo', f.mailTo.trim()); localStorage.setItem('cash:receiver', f.receiver.trim()); } catch { /* 略過 */ }
     const iv = r.data.invoice;
+    setPrintId(r.data.orderId);
     setDone(`已完成 ${r.data.orderNo}：${r.data.seats}（${r.data.n} 席，NT$${amount.toLocaleString('en-US')}）。QR 已寄到 ${r.data.to}。${!iv ? '不開發票。' : iv.status === 'issued' ? `發票 ${iv.invoiceNo} 已開立。` : iv.status === 'pending' ? '發票待開（照電子發票設定，由會計開立）。' : iv.status === 'off' ? '電子發票沒有啟用，沒有開。' : `發票開立失敗：${iv.error ?? ''}（可到發票清單重開）`}`);
     setMsg({ kind: 'ok', text: `現金購票完成 ${r.data.orderNo}` });
     setPick([]); setF((x) => ({ ...x, name: '', phone: '', email: '', amount: '', memo: '', inv: 'none', code: '', title: '', invEmail: '' }));
@@ -3573,10 +3575,10 @@ function CashSale() {
           <button className="btn" onClick={() => { setOpen(false); setPick([]); setSure(false); setErr(''); setDone(''); }}>收起</button>
         </div>
         {err && <div className="note err" style={{ marginTop: 8 }}>{err}</div>}
-        {done && <div className="note" style={{ marginTop: 8 }}>{done}</div>}
+        {done && <div className="note" style={{ marginTop: 8 }}>{done}{printId > 0 && <div style={{ marginTop: 6 }}><a className="btn small pri" href={`/admin/tickets?ids=${printId}`} target="_blank" rel="noreferrer">列印實體票</a> <span className="small muted">買方要拿實體票時按這裡（A4 一頁 4 張，每張有 QR，門口照樣掃）</span></div>}</div>}
         {list && list.length > 0 && <details style={{ marginTop: 10 }}><summary>現金購票紀錄（{list.length} 筆・合計 NT${list.filter((x) => x.status === 'paid').reduce((a, x) => a + x.amount, 0).toLocaleString('en-US')}）</summary>
           <table className="tbl small" style={{ width: '100%' }}><tbody>
-            {list.map((x) => <tr key={x.no}><td className="mono">{x.no}</td><td>{x.name}<div className="muted">{x.seats.join('、')}</div></td><td style={{ textAlign: 'right' }}>NT${x.amount.toLocaleString('en-US')}</td><td>收款 {x.receiver}<div className="muted">{x.by}・{new Date(x.at).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</div></td><td>{x.status === 'paid' ? `發票 ${x.invoice}` : '已取消'}</td></tr>)}
+            {list.map((x) => <tr key={x.no}><td className="mono">{x.no}</td><td>{x.name}<div className="muted">{x.seats.join('、')}</div></td><td style={{ textAlign: 'right' }}>NT${x.amount.toLocaleString('en-US')}</td><td>收款 {x.receiver}<div className="muted">{x.by}・{new Date(x.at).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</div></td><td>{x.status === 'paid' ? <>發票 {x.invoice}<div><a className="btn small" href={`/admin/tickets?ids=${x.orderId}`} target="_blank" rel="noreferrer">列印實體票</a></div></> : '已取消'}</td></tr>)}
           </tbody></table></details>}
       </>}
     </div>

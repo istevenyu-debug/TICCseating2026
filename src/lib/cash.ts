@@ -158,7 +158,7 @@ export async function listCash(db: Db) {
     const mine = invs.filter((x) => x.preorderId === p.id);
     const inv = mine.filter((x) => x.status !== 'void').at(-1);
     return {
-      no: p.no, name: p.name, amount: p.amount, receiver: (p.paidOkBy ?? '').replace(/^現金・/, ''), by: p.confirmedBy ?? '', at: p.createdAt.toISOString(), note: p.note,
+      orderId: o?.id ?? 0, no: p.no, name: p.name, amount: p.amount, receiver: (p.paidOkBy ?? '').replace(/^現金・/, ''), by: p.confirmedBy ?? '', at: p.createdAt.toISOString(), note: p.note,
       status: o?.status ?? 'cancelled', seats: seats.filter((s) => s.orderId === o?.id).map((s) => seatLabel(s)),
       invoice: !mine.length ? '沒有發票' : inv ? (inv.status === 'issued' ? inv.invoiceNo : inv.status === 'pending' ? '待開' : '開立失敗') : '已作廢',
     };
