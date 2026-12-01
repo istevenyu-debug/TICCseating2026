@@ -207,7 +207,7 @@ async function checksFor(db: Db, po: typeof t.preorder.$inferSelect, post: EinvP
 /* ---------- 發票：建立、開立、作廢 ---------- */
 
 /** 確認收訖時呼叫：建立待開發票並核對；「即開」且沒有異常就立刻開立 */
-export async function createForPreorder(db: Db, preorderId: number, actor: string, post: EinvPost = realPost) {
+export async function createForPreorder(db: Db, preorderId: number, actor: string, post: EinvPost = realPost, hold = false) {
   const cfg = await getEinvConfig(db);
   if (!cfg.enabled) return null;
   const [po] = await db.select().from(t.preorder).where(eq(t.preorder.id, preorderId));
@@ -219,7 +219,7 @@ export async function createForPreorder(db: Db, preorderId: number, actor: strin
     preorderId, orderNo: po.no, env: cfg.mode, relateNumber: '', status: 'pending', amount: po.amount,
     buyer: invDesc(po.invType, po.invCode, po.invTitle, po.email), checks,
   }).returning();
-  if (cfg.timing === 'auto' && !checks.length) return issueInvoice(db, inv.id, actor, false, post);
+  if (cfg.timing === 'auto' && !checks.length && !hold) return issueInvoice(db, inv.id, actor, false, post); // hold＝先不開（現金購票選「之後再開」）
   return inv;
 }
 

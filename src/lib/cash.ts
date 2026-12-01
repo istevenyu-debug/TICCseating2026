@@ -67,7 +67,7 @@ export async function cashSeatMap(db: Db) {
 
 export type CashInput = {
   seatIds: string[]; name: string; phone?: string; email?: string; amount: number; receiver: string; memo?: string;
-  inv: { type: 'none' | InvType; code?: string; title?: string; email?: string };
+  inv: { type: 'none' | InvType; code?: string; title?: string; email?: string; later?: boolean };
   mailTo: string;
 };
 
@@ -138,7 +138,7 @@ export async function cashSale(db: Db, actor: string, v: CashInput) {
   let invoice: { status: string; invoiceNo?: string; error?: string | null } | null = null;
   if (invType !== 'none') {
     const { createForPreorder } = await import('./einvoice');
-    const x = await createForPreorder(db, r.preorderId, actor).catch((e) => ({ status: 'failed', error: String((e as Error).message ?? e) }));
+    const x = await createForPreorder(db, r.preorderId, actor, undefined, !!v.inv.later).catch((e) => ({ status: 'failed', error: String((e as Error).message ?? e) }));
     invoice = x ? { status: x.status, invoiceNo: 'invoiceNo' in x ? x.invoiceNo : undefined, error: 'error' in x ? x.error : null } : { status: 'off' };
   }
   return { ...r, to: mailTo, invoice };

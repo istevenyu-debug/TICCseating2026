@@ -3502,7 +3502,7 @@ function CashSale() {
   const [map, setMap] = useState<CashMap | null>(null);
   const [floor, setFloor] = useState<'2M' | '3F'>('2M');
   const [pick, setPick] = useState<string[]>([]);
-  const [f, setF] = useState({ name: '', phone: '', email: '', amount: '', receiver: '', memo: '', mailTo: '', inv: 'none', code: '', title: '', invEmail: '' });
+  const [f, setF] = useState({ name: '', phone: '', email: '', amount: '', receiver: '', memo: '', mailTo: '', inv: 'none', code: '', title: '', invEmail: '', later: false });
   const [list, setList] = useState<CashRow[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [sure, setSure] = useState(false);
@@ -3527,7 +3527,7 @@ function CashSale() {
     setSure(false); setBusy(true); setErr(''); setDone('');
     const r = await post<{ orderId: number; orderNo: string; seats: string; to: string; n: number; invoice: { status: string; invoiceNo?: string; error?: string | null } | null }>({
       action: 'cash.sale', seatIds: pick, name: f.name, phone: f.phone, email: f.email, amount, receiver: f.receiver, memo: f.memo, mailTo: f.mailTo,
-      inv: { type: f.inv, code: f.code, title: f.title, email: f.invEmail },
+      inv: { type: f.inv, code: f.code, title: f.title, email: f.invEmail, later: f.later },
     });
     setBusy(false);
     if (!r.ok) { setErr(r.message); await refresh(); return; }
@@ -3536,7 +3536,7 @@ function CashSale() {
     setPrintId(r.data.orderId);
     setDone(`已完成 ${r.data.orderNo}：${r.data.seats}（${r.data.n} 席，NT$${amount.toLocaleString('en-US')}）。QR 已寄到 ${r.data.to}。${!iv ? '不開發票。' : iv.status === 'issued' ? `發票 ${iv.invoiceNo} 已開立。` : iv.status === 'pending' ? '發票待開（照電子發票設定，由會計開立）。' : iv.status === 'off' ? '電子發票沒有啟用，沒有開。' : `發票開立失敗：${iv.error ?? ''}（可到發票清單重開）`}`);
     setMsg({ kind: 'ok', text: `現金購票完成 ${r.data.orderNo}` });
-    setPick([]); setF((x) => ({ ...x, name: '', phone: '', email: '', amount: '', memo: '', inv: 'none', code: '', title: '', invEmail: '' }));
+    setPick([]); setF((x) => ({ ...x, name: '', phone: '', email: '', amount: '', memo: '', inv: 'none', code: '', title: '', invEmail: '', later: false }));
     await refresh(); await act({ action: 'cash.list' }); // 順便重新載入後台（座位圖、銷售總表）
   }
   return (
@@ -3566,10 +3566,11 @@ function CashSale() {
           </select></label>
           {f.inv === 'member' && <label className="f">發票寄到（Email）<input type="email" value={f.invEmail} placeholder={f.email || '買方 Email'} onChange={(e) => setF({ ...f, invEmail: e.target.value })} /></label>}
           {f.inv !== 'none' && f.inv !== 'member' && <label className="f">{({ mobile: '手機條碼（例 /ABC1234）', cert: '自然人憑證號碼', donate: '愛心碼', company: '統一編號（8 碼）' } as Record<string, string>)[f.inv]}<input value={f.code} maxLength={20} onChange={(e) => setF({ ...f, code: e.target.value })} /></label>}
+          {f.inv !== 'none' && <label className="switch small" style={{ alignSelf: 'end' }}><input type="checkbox" checked={f.later} onChange={(e) => { setSure(false); setF({ ...f, later: e.target.checked }); }} />暫時不開（先放在發票清單「待開」，之後再開）</label>}
           {f.inv === 'company' && <label className="f">公司抬頭<input value={f.title} maxLength={60} onChange={(e) => setF({ ...f, title: e.target.value })} /></label>}
           <label className="f">QR 寄到（您的 Email）<input type="email" value={f.mailTo} maxLength={120} onChange={(e) => setF({ ...f, mailTo: e.target.value })} /></label>
         </div>
-        {sure && <div className="note small" style={{ marginTop: 8 }}>請核對：<b>{f.name}</b>・{pick.length} 席（{pick.map(label).join('、')}）・<b>NT${(amount || 0).toLocaleString('en-US')}</b>・收款人 <b>{f.receiver}</b>・發票 {f.inv === 'none' ? '不開' : INV_TYPES.find((x) => x.id === f.inv)?.name}・QR 寄到 {f.mailTo}</div>}
+        {sure && <div className="note small" style={{ marginTop: 8 }}>請核對：<b>{f.name}</b>・{pick.length} 席（{pick.map(label).join('、')}）・<b>NT${(amount || 0).toLocaleString('en-US')}</b>・收款人 <b>{f.receiver}</b>・發票 {f.inv === 'none' ? '不開' : `${INV_TYPES.find((x) => x.id === f.inv)?.name}${f.later ? '（暫時不開，放待開）' : ''}`}・QR 寄到 {f.mailTo}</div>}
         <div className="row" style={{ gap: 6, marginTop: 8 }}>
           <button className="btn pri" disabled={busy || !ready} onClick={submit}>{sure ? '確定，完成現金購票' : '送出'}</button>
           <button className="btn" onClick={() => { setOpen(false); setPick([]); setSure(false); setErr(''); setDone(''); }}>收起</button>

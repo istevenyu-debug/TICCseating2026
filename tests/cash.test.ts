@@ -75,6 +75,14 @@ describe('現金購票（12-01）', () => {
     const inv = await db.select().from(t.invoice).where(eq(t.invoice.preorderId, r.preorderId));
     expect(inv).toHaveLength(1);
     expect(inv[0].amount).toBe(6000);
+    // 暫時不開：即開設定下也只放待開
+    await saveEinvConfig(db, 'admin', { enabled: '1', mode: 'mock', timing: 'auto' }, '網管測試');
+    const r2 = await cashSale(db, '網管', { ...base, seatIds: ['6-1'], inv: { type: 'member', email: 'a@b.com', later: true } });
+    const [i2] = await db.select().from(t.invoice).where(eq(t.invoice.preorderId, r2.preorderId));
+    expect(i2.status).toBe('pending');
+    const r3 = await cashSale(db, '網管', { ...base, seatIds: ['6-2'], inv: { type: 'member', email: 'a@b.com' } });
+    const [i3] = await db.select().from(t.invoice).where(eq(t.invoice.preorderId, r3.preorderId));
+    expect(i3.status).toBe('issued');
   });
 
   it('三樓兩側的票，對方拿年代貴賓券來：驗票頁搜排號找得到我們這一席，按入場後 QR 就變已入場（不會一席兩人）', async () => {
