@@ -62,13 +62,13 @@ export function defaultBox(key: string, label: string): string {
   if (key === 'vip:網紅') return '網紅';
   if (key.startsWith('vip:')) return '公益'; // 公益與其他類別（含舊資料的「招待」）
   const [plan, zone] = label.split('・');
-  if (/現金購票/.test(plan)) return '現金購票';
+  if (key.startsWith('single:')) return `${key.slice(7)} 單賣`;
   const gift = /贈/.test(zone ?? '');
   if (/尊榮/.test(plan)) return gift ? '尊榮贈席' : '尊榮';
   if (/感恩|買五送一/.test(plan)) return gift ? '感恩贈席' : '感恩';
   return '其他';
 }
-const ORDER = ['尊榮', '尊榮贈席', '感恩', '感恩贈席', '現金購票', '公益', '網紅', 'VIP', '3F 贈票', '年代'];
+const ORDER = ['尊榮', '尊榮贈席', '感恩', '感恩贈席', '2M 單賣', '3F 單賣', '公益', '網紅', 'VIP', '3F 贈票', '年代'];
 /** 沒有票也一直顯示的框 */
 const ALWAYS = new Set(['3F 贈票', '年代']);
 
@@ -76,7 +76,7 @@ async function sources(db: Db) {
   const ev = await ev0(db);
   const seats = await db.select({
     orderId: t.orders.id, seatId: t.orderSeat.seatId, vip: t.orders.vip, cat: t.orders.vipCat, comboId: t.orders.comboId,
-    type: t.venueSeat.seatType, zoneId: t.eventSeat.zoneId,
+    type: t.venueSeat.seatType, floor: t.venueSeat.floor, zoneId: t.eventSeat.zoneId,
   }).from(t.orderSeat).innerJoin(t.orders, eq(t.orders.id, t.orderSeat.orderId)).innerJoin(t.venueSeat, eq(t.venueSeat.id, t.orderSeat.seatId))
     .leftJoin(t.eventSeat, and(eq(t.eventSeat.eventId, ev.id), eq(t.eventSeat.seatId, t.orderSeat.seatId)))
     .where(and(eq(t.orders.eventId, ev.id), eq(t.orders.status, 'paid')));
@@ -92,7 +92,9 @@ async function sources(db: Db) {
     else {
       const cn = combos.find((c) => c.id === s.comboId)?.name || `方案 ${s.comboId}`;
       const zn = zones.find((z) => z.id === s.zoneId)?.name || '';
-      key = `cz:${s.comboId}:${s.zoneId ?? 0}`; label = zn ? `${cn}・${zn}` : cn;
+      // 現金購票不另外標：依樓層算「2M 單賣」「3F 單賣」（12-01 使用者）
+      if (/現金購票/.test(cn)) { key = `single:${s.floor}`; label = `${s.floor} 單賣`; }
+      else { key = `cz:${s.comboId}:${s.zoneId ?? 0}`; label = zn ? `${cn}・${zn}` : cn; }
     }
     add(key, label, 1);
     seatKey.set(`${s.orderId}|${s.seatId}`, key);

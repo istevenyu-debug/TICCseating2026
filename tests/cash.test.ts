@@ -51,11 +51,14 @@ describe('現金購票（12-01）', () => {
     // 座位圖：剛劃的變成已有人
     const m = await cashSeatMap(db);
     expect(m.seats.find((s) => s.id === '5-1')!.status).toBe('sold');
-    // 銷售總表：一般買方賣出就算；驗票看板：現金購票一框
+    // 銷售總表：一般買方賣出就算；驗票看板：依樓層「2M 單賣」「3F 單賣」（不另標現金購票）
     const s = (await salesOverview(db))!;
     expect(s.hall.find((h) => h.key === '2M')!.sold).toBe(1);
     expect(s.hall.find((h) => h.key === '3F側')!.sold).toBe(1);
-    expect((await boardData(db)).boxes.find((b) => b.name === '現金購票')?.total).toBe(2);
+    const bx = (await boardData(db)).boxes;
+    expect(bx.find((b) => b.name === '2M 單賣')?.total).toBe(1);
+    expect(bx.find((b) => b.name === '3F 單賣')?.total).toBe(1);
+    expect(bx.some((b) => b.name === '現金購票')).toBe(false);
     // 四 看不到；現金清單看得到
     expect((await listPreorders(db)).some((p) => p.no === r.orderNo)).toBe(false);
     const l = await listCash(db);
