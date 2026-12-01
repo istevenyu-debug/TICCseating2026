@@ -35,7 +35,7 @@ type EinvPublic = { enabled: boolean; mode: 'mock' | 'test' | 'prod'; timing: 'a
 type Inv = { id: number; orderNo: string; status: string; env: string; invoiceNo: string; invoiceDate: string; randomNumber: string; amount: number; buyer: string; checks: string[]; error: string | null;
   issuedBy: string | null; voidReason: string | null; lines: { name: string; qty: number; unit: string; price: number; amount: number }[]; name: string; phone: string; email: string; paidAmount: number | null; invType: string; invCode: string; invTitle: string; preorderId: number | null; confirmedAt: string | null };
 type Bank = { id: number; at: string; amount: number; last5: string; memo: string; ignored: boolean };
-type State = AdminState & { bank: Bank[]; user: { username: string; displayName: string; role: string }; users: Awaited<ReturnType<typeof import('@/lib/accounts').listUsers>>; setups: Record<number, string>; financeCombos: number[]; notify: NotifyPublic; einvoice: EinvPublic; invoices: Inv[]; pushLink: boolean; backups: { dir: string; count: number; list: { name: string; size: number; at: string }[] }; vips: Awaited<ReturnType<typeof import('@/lib/vip').listVips>>; notifications: Notice[]; preorders: Pre[]; flowImage: string | null; preorderSettings: { rateLimit: number; waitlistCap: number; intro: string; defaultIntro: string }; line: { groups: { name: string; url: string }[]; map: Record<string, number> }; preMenu: { kind: 'combo' | 'zone'; id: number; name: string; price: number; desc: string; unit: string }[]; form: { key: string; base: string }; audit: { id: number; at: string; actor: string; action: string; what: string; target: string }[]; gates: Gate[]; checkins: Checkins; floor3: Awaited<ReturnType<typeof import('@/lib/card').floor3State>>; cardLinks: Awaited<ReturnType<typeof import('@/lib/cardLink').listCardLinks>>; join: Awaited<ReturnType<typeof import('@/lib/joinQueue').joinAdminState>>; gift?: Awaited<ReturnType<typeof import('@/lib/joinGift').giftAdminState>>; sales: import('@/lib/sales').SalesOverview | null; buyerCheck: BuyerCheckData | null; board: Awaited<ReturnType<typeof import('@/lib/checkinBoard').boardAdminState>> | null; safeMode?: boolean; upgrades?: import('@/lib/upgrade').Upgrade[]; vipMails?: Awaited<ReturnType<typeof import('@/lib/vipImport').pendingImportMails>>; charity?: Awaited<ReturnType<typeof import('@/lib/charity').listCharity>> | null; vipCard?: ReturnType<typeof import('@/lib/vipCard').adminView>; charityCard?: ReturnType<typeof import('@/lib/vipCard').adminView>; influencerCard?: ReturnType<typeof import('@/lib/vipCard').adminView>; crewLead?: Awaited<ReturnType<typeof import('@/lib/crew').leadAdminView>> | null; practice?: { liveAt: string } & Awaited<ReturnType<typeof import('@/lib/practice').practiceStats>> };
+type State = AdminState & { bank: Bank[]; user: { username: string; displayName: string; role: string }; users: Awaited<ReturnType<typeof import('@/lib/accounts').listUsers>>; setups: Record<number, string>; financeCombos: number[]; notify: NotifyPublic; einvoice: EinvPublic; invoices: Inv[]; pushLink: boolean; backups: { dir: string; count: number; list: { name: string; size: number; at: string }[] }; vips: Awaited<ReturnType<typeof import('@/lib/vip').listVips>>; notifications: Notice[]; preorders: Pre[]; flowImage: string | null; preorderSettings: { rateLimit: number; waitlistCap: number; intro: string; defaultIntro: string }; line: { groups: { name: string; url: string }[]; map: Record<string, number> }; preMenu: { kind: 'combo' | 'zone'; id: number; name: string; price: number; desc: string; unit: string }[]; form: { key: string; base: string }; audit: { id: number; at: string; actor: string; action: string; what: string; target: string }[]; gates: Gate[]; checkins: Checkins; floor3: Awaited<ReturnType<typeof import('@/lib/card').floor3State>>; cardLinks: Awaited<ReturnType<typeof import('@/lib/cardLink').listCardLinks>>; join: Awaited<ReturnType<typeof import('@/lib/joinQueue').joinAdminState>>; gift?: Awaited<ReturnType<typeof import('@/lib/joinGift').giftAdminState>>; sales: import('@/lib/sales').SalesOverview | null; buyerCheck: BuyerCheckData | null; board: Awaited<ReturnType<typeof import('@/lib/checkinBoard').boardAdminState>> | null; safeMode?: boolean; upgrades?: import('@/lib/upgrade').Upgrade[]; vipMails?: Awaited<ReturnType<typeof import('@/lib/vipImport').pendingImportMails>>; charity?: Awaited<ReturnType<typeof import('@/lib/charity').listCharity>> | null; vipCard?: ReturnType<typeof import('@/lib/vipCard').adminView>; charityCard?: ReturnType<typeof import('@/lib/vipCard').adminView>; influencerCard?: ReturnType<typeof import('@/lib/vipCard').adminView>; paidCard?: ReturnType<typeof import('@/lib/vipCard').adminView>; crewLead?: Awaited<ReturnType<typeof import('@/lib/crew').leadAdminView>> | null; practice?: { liveAt: string } & Awaited<ReturnType<typeof import('@/lib/practice').practiceStats>> };
 type Delivery = { channel: string; status: string; error: string | null }[];
 const N_STATUS: Record<string, string> = { queued: '寄送中', sent: '已寄出', failed: '寄送失敗', simulated: '未寄出（尚未設定）' };
 const CH: Record<string, string> = { sms: '簡訊', email: 'Email', push: 'App 推播' };
@@ -1177,6 +1177,7 @@ function Notify() {
   };
   return (
     <div className="pstack">
+      <ShowReminder />
       <div className="card">
         <h2>通知寄送狀態</h2>
         <div className="bank">
@@ -3174,10 +3175,10 @@ function VipImport() {
 
 /** 公益劃位專屬連結：一個單位一條，負責人從「保留：公益」座位池選 N 席並填姓名職稱 */
 /** VIP 票卡連結：給 VIP 負責人一頁看全部 VIP 票卡（截圖用 LINE 傳／寄給本人）；鎖負責人 Email */
-function VipCardLink({ kind = 'vip' }: { kind?: 'vip' | 'charity' | 'influencer' }) {
+function VipCardLink({ kind = 'vip' }: { kind?: 'vip' | 'charity' | 'influencer' | 'paid' }) {
   const { st, act, busy, setMsg, sure, confirm2 } = useAdmin();
-  const v = (kind === 'vip' ? st.vipCard : kind === 'charity' ? st.charityCard : st.influencerCard) ?? null;
-  const L = kind === 'vip' ? 'VIP' : kind === 'charity' ? '公益' : '網紅';
+  const v = (kind === 'vip' ? st.vipCard : kind === 'charity' ? st.charityCard : kind === 'influencer' ? st.influencerCard : st.paidCard) ?? null;
+  const L = kind === 'vip' ? 'VIP' : kind === 'charity' ? '公益' : kind === 'influencer' ? '網紅' : '尊榮／感恩';
   const [f, setF] = useState({ name: v?.name ?? '', email: v?.email ?? '' });
   const [edit, setEdit] = useState(!v);
   if (st.user.role !== 'admin') return null;
@@ -3186,14 +3187,16 @@ function VipCardLink({ kind = 'vip' }: { kind?: 'vip' | 'charity' | 'influencer'
   const n = st.vips.list.filter((x) => x.status === 'paid' && x.cat === L).length;
   const copy = () => {
     if (!v) return;
-    const text = `${v.name} 您好：這是${L}票卡頁，所有${L}的入場 QR 都在這一頁，每一席一張。可以截圖用 LINE 傳，或在卡片下方按「寄給本人」（也有「全部寄出」，會先列出清單給您核對）；對方收到信可以按「確認收到」，您在頁面上就看得到。${kind === 'vip' ? '也可以自己新增 VIP 座位。' : '也可以從三樓兩側的空位自己劃位。'}寄信前會先看到信的內容，可以每一位各加一段話。第一次打開請輸入您的 Email（${v.email}）收驗證碼。連結：${url}`;
+    const text = kind === 'paid'
+      ? `${v.name} 您好：這是尊榮席／感恩席票卡頁，所有付費買家的入場 QR 都在這一頁。分「尊榮席」「感恩席」兩區，感恩席每一組一區，點左邊清單只看那一區。每一筆可以「看 QR」（截圖用 LINE 傳）、「寄出」（寄之前看得到信，可加一段話；也能先改 Email 再寄），或整區「全部寄出」。Email 跟購買時不一樣的會用紅字標出，並列出寄過的信箱。買家按「找不到 QR」會變紅、排在最上面。第一次打開請輸入您的 Email（${v.email}）收驗證碼。連結：${url}`
+      : `${v.name} 您好：這是${L}票卡頁，所有${L}的入場 QR 都在這一頁，每一席一張。可以截圖用 LINE 傳，或在卡片下方按「寄給本人」（也有「全部寄出」，會先列出清單給您核對）；對方收到信可以按「確認收到」，您在頁面上就看得到。${kind === 'vip' ? '也可以自己新增 VIP 座位。' : '也可以從三樓兩側的空位自己劃位。'}寄信前會先看到信的內容，可以每一位各加一段話。第一次打開請輸入您的 Email（${v.email}）收驗證碼。連結：${url}`;
     navigator.clipboard?.writeText(text).then(() => setMsg({ kind: 'ok', text: `已複製說明＋連結，請私訊給${L}負責人` }), () => setMsg({ kind: 'ok', text }));
   };
-  const k = kind === 'vip' ? 'vc' : kind === 'charity' ? 'gc' : 'ic';
+  const k = kind === 'vip' ? 'vc' : kind === 'charity' ? 'gc' : kind === 'influencer' ? 'ic' : 'pc';
   return (
     <div className="card">
       <h2>{L} 票卡連結</h2>
-      <p className="small muted" style={{ marginTop: 0 }}>給{L}負責人一條連結：一頁看全部{L}（目前 {n} 筆，類別 {L}）的票卡，截圖用 LINE 傳、「寄給本人」或「全部寄出」（一定要負責人按才寄）、看誰確認收到；{kind === 'vip' ? '可自己劃 VIP 排與 2 樓 1–12 排' : '可自己劃「保留：公益」的座位'}。已有姓名不能改，要換人＝取消這席再新增（全部留紀錄）。只有下面這個 Email 收得到驗證碼、進得去。</p>
+      {kind === 'paid' ? <p className="small muted" style={{ marginTop: 0 }}>給尊榮席／感恩席負責人一條連結：2 樓付費買家（尊榮、感恩，以及買五送一、刷卡等其他付費）一筆一張卡，分區看（感恩席每組一區）；看 QR、寄出（可加話、可改 Email）、整區全部寄出；Email 改過紅字提醒；看誰確認收到、誰按了找不到 QR。不能劃位或取消。只有下面這個 Email 收得到驗證碼、進得去。</p> : <p className="small muted" style={{ marginTop: 0 }}>給{L}負責人一條連結：一頁看全部{L}（目前 {n} 筆，類別 {L}）的票卡，截圖用 LINE 傳、「寄給本人」或「全部寄出」（一定要負責人按才寄）、看誰確認收到；{kind === 'vip' ? '可自己劃 VIP 排與 2 樓 1–12 排' : '可自己劃「保留：公益」的座位'}。已有姓名不能改，要換人＝取消這席再新增（全部留紀錄）。只有下面這個 Email 收得到驗證碼、進得去。</p>}
       {v && !edit && (
         <div className="note" style={{ margin: '4px 0' }}>
           <div className="small"><b>{v.name}</b>・{v.email}・{v.status === 'on' ? <b className="ok-text">使用中</b> : <span className="err-text">已停用</span>}・已驗證手機 {v.devices} 支</div>
@@ -3438,6 +3441,7 @@ function Vips() {
         <VipCardLink />
         <VipCardLink kind="charity" />
         <VipCardLink kind="influencer" />
+        <VipCardLink kind="paid" />
         <CharityLinks />
         {editing ? (
           <div className="card">
@@ -3582,6 +3586,64 @@ function CashSale() {
             {list.map((x) => <tr key={x.no}><td className="mono">{x.no}</td><td>{x.name}<div className="muted">{x.seats.join('、')}</div></td><td style={{ textAlign: 'right' }}>NT${x.amount.toLocaleString('en-US')}</td><td>收款 {x.receiver}<div className="muted">{x.by}・{new Date(x.at).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</div></td><td>{x.status === 'paid' ? <>發票 {x.invoice}<div><a className="btn small" href={`/admin/tickets?ids=${x.orderId}`} target="_blank" rel="noreferrer">列印實體票</a></div></> : '已取消'}</td></tr>)}
           </tbody></table></details>}
       </>}
+    </div>
+  );
+}
+
+/* ---------- 演出前提醒信（12-02）：一早寄給所有有 Email 的人，不附 QR ---------- */
+type RemView = { at: string; text: string; scheduled: boolean; firedAt?: string; count?: number; orders: number; heads: number; noEmail: number; lost: number; result: { sent: number; queued: number; failed: number } | null };
+function ShowReminder() {
+  const { st, setMsg } = useAdmin();
+  const [v, setV] = useState<RemView | null>(null);
+  const [text, setText] = useState('');
+  const [at, setAt] = useState('');
+  const [to, setTo] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const local = (iso: string) => { const d = new Date(new Date(iso).getTime() + 8 * 3600_000); return d.toISOString().slice(0, 16); }; // 台北時間 yyyy-mm-ddThh:mm
+  const post = async <T,>(body: Record<string, unknown>): Promise<{ ok: true; data: T } | { ok: false; message: string }> =>
+    fetch('/api/admin/action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((x) => x.json()).catch(() => ({ ok: false, message: '網路連線異常，請稍後再試。' }));
+  const take = (r: RemView) => { setV(r); setText(r.text); setAt(local(r.at)); };
+  useEffect(() => { if (st.user.role === 'admin') post<RemView>({ action: 'reminder.get' }).then((r) => (r.ok ? take(r.data) : setErr(r.message))); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (st.user.role !== 'admin' || !v) return null;
+  async function save(extra: Record<string, unknown> = {}, ok = '已儲存') {
+    setBusy(true); setErr('');
+    const r = await post<RemView>({ action: 'reminder.save', text, at: new Date(`${at}:00+08:00`).toISOString(), ...extra });
+    setBusy(false);
+    if (r.ok) { take(r.data); setMsg({ kind: 'ok', text: ok }); } else setErr(r.message);
+  }
+  async function test() {
+    setBusy(true); setErr('');
+    await post({ action: 'reminder.save', text, at: new Date(`${at}:00+08:00`).toISOString() });
+    const r = await post<{ to: string }>({ action: 'reminder.test', to });
+    setBusy(false);
+    if (r.ok) setMsg({ kind: 'ok', text: `已試寄到 ${r.data.to}（寄送結果看下方通知紀錄）` }); else setErr(r.message);
+  }
+  const dirty = text !== v.text || at !== local(v.at);
+  const tw = (iso: string) => new Date(iso).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false, month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit' });
+  return (
+    <div className="card">
+      <h2>演出前提醒信（不附 QR）</h2>
+      <p className="small muted" style={{ marginTop: 0 }}>寄給所有有 Email 的人：已確認的訂單一筆一封（付費、VIP、公益、網紅、現金購票…，信裡有「我找得到 QR／我找不到 QR，請幫我重寄」按鈕，按找不到的會在票卡頁變紅），加上揪團負責人（沒按鈕）。</p>
+      <p className="small" style={{ margin: '0 0 6px' }}>收件人：訂單 <b>{v.orders}</b> 封＋揪團負責人 <b>{v.heads}</b> 封{v.noEmail ? `・沒有 Email 的訂單 ${v.noEmail} 筆不會寄` : ''}{v.lost ? <>・<b style={{ color: '#b42318' }}>已有 {v.lost} 筆按了找不到 QR</b></> : ''}</p>
+      {v.firedAt
+        ? <div className="note">已在 {tw(v.firedAt)} 寄出 {v.count ?? 0} 封{v.result ? `：已寄 ${v.result.sent}・寄送中 ${v.result.queued}・失敗 ${v.result.failed}` : ''}。</div>
+        : <>
+          <label className="f">寄出時間（台北）<input type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} /></label>
+          <label className="f">內容（一行一段；稱呼「○○ 您好」和按鈕系統會自動加）<textarea rows={7} value={text} onChange={(e) => setText(e.target.value)} style={{ width: '100%' }} /></label>
+          <div className="row" style={{ gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
+            <button className="btn" disabled={busy || !dirty} onClick={() => save()}>儲存</button>
+            {v.scheduled
+              ? <button className="btn danger" disabled={busy} onClick={() => save({ scheduled: false }, '已取消排定')}>取消排定</button>
+              : <button className="btn pri" disabled={busy} onClick={() => save({ scheduled: true }, `已排定 ${tw(new Date(`${at}:00+08:00`).toISOString())} 寄出`)}>排定寄出</button>}
+            <span className={`small${v.scheduled ? ' ok-text' : ' muted'}`}>{v.scheduled ? `✔ 已排定 ${tw(v.at)} 自動寄出（到時間前都能改、能取消）` : '還沒排定'}</span>
+          </div>
+          <div className="row" style={{ gap: 6, marginTop: 8 }}>
+            <input type="email" placeholder="先寄一封給自己看" value={to} onChange={(e) => setTo(e.target.value)} style={{ flex: '1 1 200px' }} />
+            <button className="btn" disabled={busy || !to.trim()} onClick={test}>試寄</button>
+          </div>
+        </>}
+      {err && <div className="note err" style={{ marginTop: 6 }}>{err}</div>}
     </div>
   );
 }

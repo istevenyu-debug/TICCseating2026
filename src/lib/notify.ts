@@ -198,6 +198,7 @@ async function deliverOne(db: Db, n: typeof t.notification.$inferSelect, cfg: No
         : n.template === 'preorder_link' ? linkMail(n.content, (c as EmailConfig).fromName)
         : n.template === 'join_links' ? joinLinksMail(n.content, (c as EmailConfig).fromName)
         : n.template === 'join_qr' ? await giftQrMail(db, n.content, (c as EmailConfig).fromName)
+        : n.template === 'show_reminder' ? reminderMail(n.content, (c as EmailConfig).fromName)
         : niceMail(n.template, n.content, (c as EmailConfig).fromName));
     await set({ status: 'sent', sentAt: now, error: null, attempts: n.attempts + 1 });
   } catch (e) {
@@ -213,6 +214,7 @@ function subjectOf(template: string, content: string) {
   if (template === 'preorder_link' && ev) return `【${ev}】劃位通知`;
   if (template === 'preorder_received' && ev) return `【${ev}】已收到您的認購登記`;
   if (template === 'order_confirmed' && ev) return `【${ev}】劃位成功通知`;
+  if (template === 'show_reminder' && ev) return `【${ev}】演出提醒`;
   if (template === 'order_received' && ev) return `【${ev}】已收到您的劃位資料`;
   if (template === 'order_cancelled' && ev) return `【${ev}】劃位取消通知`;
   if (template.startsWith('join_') && ev) return `【${ev}】${MAIL_TITLE[template] ?? '揪團贈票通知'}`;
@@ -285,6 +287,16 @@ export function niceMail(template: string, text: string, fromName = ''): MailExt
       : template === 'join_gift' ? '選擇取票方式' : template === 'vip_otp' ? '回到票卡頁'
         : template === 'crew_link' ? '開啟驗票頁' : template === 'crew_lead' || template === 'crew_otp' ? '開啟驗票管理' : '開啟連結';
   return { html: mailLayout({ ev, title: MAIL_TITLE[template] ?? '通知', greet, paras, url, button, fromName }) };
+}
+
+/** 演出前提醒信（12-02）：一行一段，不拆句；有「回覆：網址」時按鈕＝「回覆：找得到／找不到 QR」 */
+export function reminderMail(text: string, fromName = ''): MailExtra {
+  const ev = text.match(/^【([^】]+)】/)?.[1] ?? '';
+  const lines = text.replace(/^【[^】]+】/, '').split('\n').map((x) => x.trim()).filter(Boolean);
+  const greet = lines.shift() ?? '';
+  const ri = lines.findIndex((x) => x.startsWith('回覆：'));
+  const url = ri >= 0 ? lines.splice(ri, 1)[0].slice(3).trim() : undefined;
+  return { html: mailLayout({ ev, title: '演出提醒', greet, paras: lines, url, button: url ? '回覆：找得到／找不到 QR' : undefined, note: '這封信只是提醒，不含入場 QR code。', fromName }) };
 }
 
 /** 劃位連結信 */
@@ -466,6 +478,10 @@ export async function listNotifications(db: Db, limit = 100) {
 export function startDispatcher(db: Db) {
   const g = globalThis as unknown as { __ticcDispatch?: NodeJS.Timeout };
   if (g.__ticcDispatch) return;
-  g.__ticcDispatch = setInterval(() => { dispatchQueued(db).catch(() => undefined); }, 30_000);
+  g.__ticcDispatch = setInterval(() => {
+    // 演出前提醒信：排定且到時間就一次產生（12-02）
+    import('./reminder').then(async (m) => m.tickReminder(db, await (await import('./push')).siteOrigin(db))).catch(() => undefined)
+      .finally(() => { dispatchQueued(db).catch(() => undefined); });
+  }, 30_000);
   g.__ticcDispatch.unref?.();
 }

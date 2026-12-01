@@ -31,7 +31,7 @@ const body = z.discriminatedUnion('action', [
   z.object({ action: z.literal('name'), orderId: z.number().int().positive(), seatId: z.string().max(40), name: z.string().max(80) }),
   z.object({ action: z.literal('book'), seats: z.array(z.object({ seatId: z.string().max(40), name: z.string().max(80), email: z.string().max(120).optional() })).min(1).max(20), org: z.string().max(80).optional() }),
   z.object({ action: z.literal('cancel'), orderId: z.number().int().positive(), seatId: z.string().max(40) }),
-  z.object({ action: z.literal('sendAll'), dry: z.boolean(), pick: z.array(z.object({ orderId: z.number().int().positive(), email: z.string().max(120), note: z.string().max(600).optional() })).max(300).optional() }),
+  z.object({ action: z.literal('sendAll'), dry: z.boolean(), pick: z.array(z.object({ orderId: z.number().int().positive(), email: z.string().max(120), note: z.string().max(600).optional() })).max(300).optional(), only: z.array(z.number().int().positive()).max(500).optional() }),
 ]);
 export async function POST(req: Request, { params }: { params: { code: string } }) {
   return handle(async () => {

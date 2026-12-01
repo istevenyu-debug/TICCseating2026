@@ -34,6 +34,7 @@ import { cancelUpgrade, createUpgrade } from '@/lib/upgrade';
 import { previewImport, runImport, sendImportMails, stickerRows } from '@/lib/vipImport';
 import { cancelCharity, createCharity } from '@/lib/charity';
 import { cashSale, cashSeatMap, listCash } from '@/lib/cash';
+import { reminderView, saveReminder, testReminder } from '@/lib/reminder';
 import { setVipCard, vipCardAction } from '@/lib/vipCard';
 import { invoiceLookup, invoicePrintUrl, backfillInvoices, createForPreorder, editInvoiceBuyer, issueBatch, recheckInvoice, saveEinvConfig, voidInvoice } from '@/lib/einvoice';
 
@@ -103,13 +104,16 @@ const action = z.discriminatedUnion('action', [
   z.object({ action: z.literal('vip.stickers'), vipRows: z.number().int().min(0).max(12).optional() }),
   z.object({ action: z.literal('charity.create'), org: z.string().max(60), name: z.string().max(60), email: z.string().trim().max(120), n: z.number().int(), cat: z.string().max(10).optional(), deadline: z.string().max(40) }),
   z.object({ action: z.literal('charity.cancel'), code: z.string().max(20) }),
+  z.object({ action: z.literal('reminder.get') }),
+  z.object({ action: z.literal('reminder.save'), at: z.string().max(40).optional(), text: z.string().max(2000).optional(), scheduled: z.boolean().optional() }),
+  z.object({ action: z.literal('reminder.test'), to: z.string().max(120) }),
   z.object({ action: z.literal('cash.map') }),
   z.object({ action: z.literal('cash.list') }),
   z.object({ action: z.literal('cash.sale'), seatIds: z.array(z.string().max(40)).min(1).max(60), name: z.string().max(60), phone: z.string().max(20).optional(), email: z.string().max(120).optional(),
     amount: z.number().int(), receiver: z.string().max(40), memo: z.string().max(200).optional(), mailTo: z.string().max(120),
     inv: z.object({ type: z.enum(['none', 'member', 'mobile', 'cert', 'donate', 'company']), code: z.string().max(20).optional(), title: z.string().max(60).optional(), email: z.string().max(120).optional(), later: z.boolean().optional() }) }),
-  z.object({ action: z.literal('vipcard.set'), name: z.string().max(60), email: z.string().trim().max(120), kind: z.enum(['vip', 'charity', 'influencer']).optional() }),
-  z.object({ action: z.literal('vipcard.do'), what: z.enum(['off', 'on', 'renew']), kind: z.enum(['vip', 'charity', 'influencer']).optional() }),
+  z.object({ action: z.literal('vipcard.set'), name: z.string().max(60), email: z.string().trim().max(120), kind: z.enum(['vip', 'charity', 'influencer', 'paid']).optional() }),
+  z.object({ action: z.literal('vipcard.do'), what: z.enum(['off', 'on', 'renew']), kind: z.enum(['vip', 'charity', 'influencer', 'paid']).optional() }),
   z.object({ action: z.literal('vip.seats'), id, seatIds: z.array(z.string()).min(1, '請在座位圖上選取座位').max(60) }),
   z.object({ action: z.literal('vip.mode'), id, mode: z.enum(['scheduled', 'now', 'none']) }),
   z.object({ action: z.literal('vip.cancel'), id }),
@@ -336,6 +340,9 @@ export async function POST(req: Request) {
         return { to: r.to, status: n?.status ?? 'queued', error: n?.error ?? null };
       }
       case 'order.confirm': { const r = await A.confirmPayment(db, who, a.id, {}, new Date(), originOf(req)); return { ...r, delivery: await deliver(db, { orderId: a.id }) }; }
+      case 'reminder.get': mustBeAdmin(); return reminderView(db);
+      case 'reminder.save': mustBeAdmin(); await saveReminder(db, who, a); return reminderView(db);
+      case 'reminder.test': { mustBeAdmin(); const r = await testReminder(db, who, a.to, joinBase(req)); await dispatchQueued(db); await dispatchQueued(db); return r; }
       case 'cash.map': mustBeAdmin(); return cashSeatMap(db);
       case 'cash.list': mustBeAdmin(); return listCash(db);
       case 'cash.sale': {

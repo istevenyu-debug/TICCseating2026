@@ -4,15 +4,16 @@ import { useEffect, useState } from 'react';
 import TicketQR from './TicketQR';
 import SeatMap from './SeatMap';
 import { copyCard, downloadCard } from './vipCardImage';
+import PaidView, { type PaidData } from './PaidCardView';
 
 type Card = {
   serial: string; value: string; seat: string; seatId: string; name: string; needName: boolean; org: string; orderId: number; email: string;
   sentAt: string | null; sending: boolean; failed: boolean; receivedAt: string | null; entered: boolean; lastNote?: string;
 };
 /** 系統產生的信（給負責人看，再自己加一段話） */
-type MailPv = { subject: string; title: string; greet: string; paras: string[]; button: string; qr: number; foot: string; lastNote: string; max: number };
+export type MailPv = { subject: string; title: string; greet: string; paras: string[]; button: string; qr: number; foot: string; lastNote: string; max: number };
 type Log = { at: string; actor: string; what: string; text: string };
-type Data = { kind: 'vip' | 'charity' | 'influencer'; label: string; event: { name: string; showAt: string }; leader: string; asAdmin?: boolean; off?: boolean; cards: Card[]; total: number; sent: number; log: Log[] };
+type Data = { kind: 'vip' | 'charity' | 'influencer' | 'paid'; label: string; event: { name: string; showAt: string }; leader: string; asAdmin?: boolean; off?: boolean; cards: Card[]; total: number; sent: number; log: Log[] };
 type MapProps = Parameters<typeof SeatMap>[0];
 type SeatView = { kind: 'vip' | 'charity' | 'influencer'; vipInstalled: boolean; rows: number; floors: ('2M' | '3F')[]; free: number; zones: unknown[]; seats: { id: string; label: string; status: string; floor: string }[] };
 type Preview = {
@@ -228,6 +229,7 @@ export default function VipCardApp({ code }: { code: string }) {
     </main>
   );
   if (!data) return <main className="wrap" style={{ maxWidth: 480 }}><div className="card muted">載入中…</div></main>;
+  if (data.kind === 'paid') return <PaidView data={data as unknown as PaidData} call={call} reload={() => load()} />; // 尊榮／感恩（12-02）
 
   const L = data.label;
   const k = q.trim();
@@ -396,7 +398,7 @@ export default function VipCardApp({ code }: { code: string }) {
 }
 
 /** 信的樣子（跟寄出去的一樣）；edit 有給就能在稱呼下面加一段話 */
-function MailBox({ pv, note, edit }: { pv: MailPv; note: string; edit?: (s: string) => void }) {
+export function MailBox({ pv, note, edit }: { pv: MailPv; note: string; edit?: (s: string) => void }) {
   return (
     <div style={{ border: '1px solid #e3e7ef', borderRadius: 10, background: '#fff', marginTop: 6, fontSize: 14, lineHeight: 1.7 }}>
       <div style={{ padding: '8px 12px', borderBottom: '3px solid #7a5a1e' }}>
