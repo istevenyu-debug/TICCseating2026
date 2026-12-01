@@ -54,6 +54,12 @@ label.f { display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; co
 .legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 12px; color: var(--muted); }
 .legend i { display: inline-block; width: 13px; height: 13px; border-radius: 3px; vertical-align: -2px; margin-right: 4px; border: 1px solid var(--line); }
 .mapscroll { overflow-x: auto; padding-bottom: 6px; }
+/* 捲軸一直看得到（Mac 預設會藏起來）＋下方左右滑桿（12-01 網紅負責人：座位表下無滑桿） */
+.mapscroll::-webkit-scrollbar { height: 12px; }
+.mapscroll::-webkit-scrollbar-track { background: #eef1f6; border-radius: 6px; }
+.mapscroll::-webkit-scrollbar-thumb { background: #9aa6bd; border-radius: 6px; }
+.mapslide { display: flex; align-items: center; gap: 8px; margin: 6px 0 2px; }
+.mapslide input[type="range"] { flex: 1; min-width: 0; accent-color: var(--accent); height: 28px; }
 .stage { margin: 0 auto 14px; width: min(560px, 70%); min-width: 260px; text-align: center; border: 2px solid var(--stage); border-top: 0; border-radius: 0 0 50% 50% / 0 0 30px 30px; padding: 6px 0 14px; font-family: var(--f-display); letter-spacing: .6em; color: var(--stage); }
 .hall {
   display: grid; gap: 3px 2px; width: max-content; margin: 0 auto; user-select: none; touch-action: manipulation;

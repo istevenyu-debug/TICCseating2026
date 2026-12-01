@@ -35,18 +35,30 @@ export default function SeatMap({ seats, zones, vipInstalled, selected, onToggle
   const scroller = useRef<HTMLDivElement>(null);
   const centerRatio = useRef(0.5);
   const [wide, setWide] = useState(false);
+  const [pos, setPos] = useState(50); // 左右位置 0–100（給下方滑桿；有些電腦不顯示捲軸，12-01）
   const recenter = () => {
     const el = scroller.current;
     if (!el) return;
     const over = el.scrollWidth - el.clientWidth;
     setWide(over > 4);
     if (over > 0) el.scrollLeft = (el.scrollWidth * centerRatio.current) - el.clientWidth / 2;
+    setPos(over > 0 ? Math.round((el.scrollLeft / over) * 100) : 50);
+  };
+  const slide = (v: number) => {
+    const el = scroller.current;
+    if (!el) return;
+    el.scrollTo({ left: ((el.scrollWidth - el.clientWidth) * v) / 100, behavior: 'smooth' });
+    setPos(v);
   };
   useLayoutEffect(recenter, [cell, seats.length]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    const onScroll = () => { if (el.scrollWidth > 0) centerRatio.current = (el.scrollLeft + el.clientWidth / 2) / el.scrollWidth; };
+    const onScroll = () => {
+      if (el.scrollWidth > 0) centerRatio.current = (el.scrollLeft + el.clientWidth / 2) / el.scrollWidth;
+      const over = el.scrollWidth - el.clientWidth;
+      if (over > 0) setPos(Math.round((el.scrollLeft / over) * 100));
+    };
     const onResize = () => recenter();
     el.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('resize', onResize);
@@ -76,7 +88,7 @@ export default function SeatMap({ seats, zones, vipInstalled, selected, onToggle
           <button className="btn" aria-label="放大" onClick={() => setCell((c) => Math.min(34, c + 2))}>＋</button>
         </span>
       </div>
-      {wide && <div className="small" style={{ textAlign: 'center', margin: '0 0 6px', color: 'var(--accent)', fontWeight: 700 }}>← 座位圖可左右滑動，看兩側座位 →</div>}
+      {wide && <div className="small" style={{ textAlign: 'center', margin: '0 0 6px', color: 'var(--accent)', fontWeight: 700 }}>← 座位圖可左右滑動，看兩側座位（滑鼠請用下方滑桿或左右按鈕）→</div>}
       <div className="mapscroll" ref={scroller}>
         <div style={{ width: 'max-content', minWidth: '100%', margin: '0 auto' }}>{/* 舞台跟座位一起置中 */}
         <div className="stage">舞台</div>
@@ -112,6 +124,11 @@ export default function SeatMap({ seats, zones, vipInstalled, selected, onToggle
         </div>
         </div>
       </div>
+      {wide && <div className="mapslide">
+        <button type="button" className="btn small" onClick={() => slide(0)}>◀ 左側</button>
+        <input type="range" min={0} max={100} value={pos} aria-label="座位圖左右移動" onChange={(e) => slide(Number(e.target.value))} />
+        <button type="button" className="btn small" onClick={() => slide(100)}>右側 ▶</button>
+      </div>}
       <p className="small muted" style={{ margin: '10px 0 0' }}>
         {view ? '單號在左、雙號在右，由中央往兩側編號。相連的座位為一組。這張圖只供參考，選座位請等收到劃位連結。' : '單號在左、雙號在右，由中央往兩側編號。右上角圓點為輪椅席。按一下座位出現紅框表示勾選，再按一下取消；連座（下緣有粗線、彼此相連）按一下會同時選整組。游標停在座位上可看座位編號（排-席次-區）。'}
       </p>
