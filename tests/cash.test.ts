@@ -1,0 +1,77 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { and, eq, inArray } from 'drizzle-orm';
+import { createPgliteDb, type Db } from '@/db/client';
+import { createEvent, seedVenue } from '@/db/seed';
+import * as t from '@/db/schema';
+import { ensureFloor3 } from '@/lib/floor';
+import { presetFloor3 } from '@/lib/join';
+import { cashSale, cashSeatMap, listCash } from '@/lib/cash';
+import { createVip } from '@/lib/vip';
+import { saveEinvConfig } from '@/lib/einvoice';
+import { salesOverview } from '@/lib/sales';
+import { boardData } from '@/lib/checkinBoard';
+import { ticketMail } from '@/lib/notify';
+import { listPreorders } from '@/lib/preorder';
+
+let db: Db;
+const msg = (p: Promise<unknown>) => p.then(() => '', (e: Error) => e.message);
+beforeEach(async () => {
+  db = await createPgliteDb();
+  await seedVenue(db);
+  await createEvent(db, { name: '萬變中', showAt: new Date('2026-12-09T19:30:00+08:00'), vipInstalled: false, holdMinutes: 60 });
+  await ensureFloor3(db);
+  await presetFloor3(db, '網管', 'side');
+  await presetFloor3(db, '網管', 'middle');
+  await presetFloor3(db, '網管', 'sideSale');
+});
+const base = { name: '王小明', amount: 6000, receiver: '秘書長', mailTo: 'me@example.com', inv: { type: 'none' as const } };
+
+describe('現金購票（12-01）', () => {
+  it('2 樓 1–12 排＋三樓兩側都能劃；收款人必填；QR 寄給操作的人；算已售、算應驗；不進四', async () => {
+    const side = (await db.select({ id: t.venueSeat.id }).from(t.venueSeat).where(and(eq(t.venueSeat.floor, '3F'), eq(t.venueSeat.block, 'R2'))).limit(1))[0].id;
+    expect(await msg(cashSale(db, '網管', { ...base, seatIds: ['5-1'], receiver: ' ' }))).toContain('收款人');
+    expect(await msg(cashSale(db, '網管', { ...base, seatIds: ['13-1'] }))).toContain('1–12');
+    const mid = (await db.select({ id: t.venueSeat.id }).from(t.venueSeat).where(and(eq(t.venueSeat.floor, '3F'), eq(t.venueSeat.block, 'C0'))).limit(1))[0].id;
+    expect(await msg(cashSale(db, '網管', { ...base, seatIds: [mid] }))).toContain('只能劃');
+    const r = await cashSale(db, '網管', { ...base, seatIds: ['5-1', side] });
+    expect(r.orderNo).toMatch(/^C\d+-\d{5}$/);
+    const [o] = await db.select().from(t.orders).where(eq(t.orders.id, r.orderId));
+    expect([o.status, o.vip, o.amount]).toEqual(['paid', false, 6000]);
+    const seats = await db.select().from(t.orderSeat).where(eq(t.orderSeat.orderId, o.id));
+    expect(seats.reduce((a, s) => a + s.unitPrice, 0)).toBe(6000);
+    const [n] = await db.select().from(t.notification).where(eq(t.notification.orderId, o.id));
+    expect([n.recipient, n.template]).toEqual(['me@example.com', 'order_confirmed']);
+    expect(n.content).toContain('收款人 秘書長');
+    const { html } = await ticketMail(db, o.id, n.content);
+    expect(html).toContain('序號');
+    // 已有人的不能再劃
+    expect(await msg(cashSale(db, '網管', { ...base, seatIds: ['5-1'] }))).toContain('不能劃');
+    // 座位圖：剛劃的變成已有人
+    const m = await cashSeatMap(db);
+    expect(m.seats.find((s) => s.id === '5-1')!.status).toBe('sold');
+    // 銷售總表：一般買方賣出就算；驗票看板：現金購票一框
+    const s = (await salesOverview(db))!;
+    expect(s.hall.find((h) => h.key === '2M')!.sold).toBe(1);
+    expect(s.hall.find((h) => h.key === '3F側')!.sold).toBe(1);
+    expect((await boardData(db)).boxes.find((b) => b.name === '現金購票')?.total).toBe(2);
+    // 四 看不到；現金清單看得到
+    expect((await listPreorders(db)).some((p) => p.no === r.orderNo)).toBe(false);
+    const l = await listCash(db);
+    expect(l.map((x) => [x.no, x.receiver, x.amount, x.invoice])).toEqual([[r.orderNo, '秘書長', 6000, '沒有發票']]);
+    // 招待（VIP）不會用到「現金購票」方案
+    const v = await createVip(db, '網管', { name: '貴賓', phone: '', email: '', seatIds: ['6-1'], mode: 'none', cat: 'VIP' });
+    const [vo] = await db.select({ name: t.combo.name }).from(t.orders).innerJoin(t.combo, eq(t.combo.id, t.orders.comboId)).where(eq(t.orders.id, v.orderId));
+    expect(vo.name).not.toBe('現金購票');
+  });
+
+  it('發票可選：公司統編（即開）會開立；格式錯擋下；0 元不能開', async () => {
+    await saveEinvConfig(db, 'admin', { enabled: '1', mode: 'mock', timing: 'auto' }, '網管測試');
+    expect(await msg(cashSale(db, '網管', { ...base, seatIds: ['5-1'], inv: { type: 'company', code: '12345678', title: '甲公司' } }))).toContain('統一編號');
+    expect(await msg(cashSale(db, '網管', { ...base, amount: 0, seatIds: ['5-1'], inv: { type: 'member', email: 'a@b.com' } }))).toContain('0 元');
+    const r = await cashSale(db, '網管', { ...base, seatIds: ['5-1', '5-2'], inv: { type: 'company', code: '04595257', title: '甲公司' } });
+    expect(r.invoice?.status).toBeDefined();
+    const inv = await db.select().from(t.invoice).where(eq(t.invoice.preorderId, r.preorderId));
+    expect(inv).toHaveLength(1);
+    expect(inv[0].amount).toBe(6000);
+  });
+});

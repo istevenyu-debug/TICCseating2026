@@ -68,7 +68,7 @@ export async function buyerCheck(db: Db) {
     rows.push({
       key: `p${p.id}`, kind: b2b ? 'b2b' : 'b2c', no: p.no,
       plans: p.items.map((i) => `${i.name}×${i.qty}`).join('、') || '（未選內容）',
-      amount: p.amount, status: p.source === 'card' ? '已刷卡' : p.waitlist ? '候補' : PRE_STATUS[p.status] ?? p.status,
+      amount: p.amount, status: p.source === 'card' ? '已刷卡' : p.source === 'cash' ? '現金' : p.waitlist ? '候補' : PRE_STATUS[p.status] ?? p.status,
       name: p.name, phone: p.phone, email: p.email,
       qrEmails: [...new Set(os.filter((o) => o.linkId === p.linkId && (o.status === 'paid' || o.status === 'pending') && o.email).map((o) => o.email!.trim()))],
       ubn: b2b ? p.invCode : '', title: b2b ? p.invTitle : '', carrier: b2b ? '' : invDesc(p.invType, p.invCode, p.invTitle, ''),

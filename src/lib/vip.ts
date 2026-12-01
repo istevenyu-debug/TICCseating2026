@@ -36,14 +36,14 @@ type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
 /** 招待用的購票方式：用「單張購票」；沒有就建立一個不公開的 */
 async function vipCombo(tx: Tx, eventId: number) {
-  const [c] = await tx.select().from(t.combo).where(and(eq(t.combo.eventId, eventId), eq(t.combo.isSingle, true))).limit(1);
+  const [c] = await tx.select().from(t.combo).where(and(eq(t.combo.eventId, eventId), eq(t.combo.isSingle, true), sql`${t.combo.name} <> '現金購票'`)).limit(1);
   if (c) return c.id;
   const [n] = await tx.insert(t.combo).values({ eventId, name: '招待', isSingle: true, active: false, sort: 99 }).returning();
   return n.id;
 }
 
 /** 檢查座位可用，並把連座組裡沒被選到的座位改回單人（招待可以只拿連座的一部分） */
-async function takeSeats(tx: Tx, eventId: number, seatIds: string[], orderId: number) {
+export async function takeSeats(tx: Tx, eventId: number, seatIds: string[], orderId: number) {
   const ids = [...new Set(seatIds)];
   if (!ids.length) throw new BookingError('INVALID', '請在座位圖上選取座位');
   if (ids.length > 60) throw new BookingError('INVALID', '一次最多 60 席');

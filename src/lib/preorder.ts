@@ -184,7 +184,7 @@ export async function capacityOf(db: Db) {
   const ev = await currentEvent(db);
   const combos = (await loadCombos(db, ev.id)).filter((c) => c.floor === '2M' && !c.isSingle && c.limitSets > 0);
   const rows = await db.select({ items: t.preorder.items, waitlist: t.preorder.waitlist }).from(t.preorder)
-    .where(and(eq(t.preorder.eventId, ev.id), sql`${t.preorder.status} <> 'cancelled'`, sql`${t.preorder.source} <> 'card'`));
+    .where(and(eq(t.preorder.eventId, ev.id), sql`${t.preorder.status} <> 'cancelled'`, sql`${t.preorder.source} not in ('card', 'cash')`));
   const { waitlistCap } = await getPreorderSettings(db);
   const sum = (id: number, w: boolean) => rows.filter((r) => r.waitlist === w).reduce((a, r) => a + r.items.filter((i) => i.kind === 'combo' && i.id === id).reduce((b, i) => b + i.qty, 0), 0);
   return Object.fromEntries(combos.map((c) => [c.id, { limit: c.limitSets, used: sum(c.id, false), wait: sum(c.id, true), waitCap: waitlistCap }])) as Record<number, { limit: number; used: number; wait: number; waitCap: number }>;
@@ -294,8 +294,8 @@ export const itemKey = (i: { kind: string; id: number }) => `${i.kind}:${i.id}`;
 
 export async function listPreorders(db: Db) {
   const ev = await currentEvent(db);
-  // 三樓刷卡單（source=card）不進「四、訂單核帳」
-  const rows = await db.select().from(t.preorder).where(and(eq(t.preorder.eventId, ev.id), sql`${t.preorder.source} <> 'card'`)).orderBy(desc(t.preorder.id));
+  // 三樓刷卡單（source=card）、現金購票（source=cash）不進「四、訂單核帳」
+  const rows = await db.select().from(t.preorder).where(and(eq(t.preorder.eventId, ev.id), sql`${t.preorder.source} not in ('card', 'cash')`)).orderBy(desc(t.preorder.id));
   const cfg = await getLineCfg(db);
   // 送單順序：依送出時間（取消的不算）
   const seq = new Map([...rows].filter((r) => r.status !== 'cancelled').sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id - b.id).map((r, i) => [r.id, i + 1]));

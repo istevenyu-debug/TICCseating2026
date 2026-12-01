@@ -62,12 +62,13 @@ export function defaultBox(key: string, label: string): string {
   if (key === 'vip:網紅') return '網紅';
   if (key.startsWith('vip:')) return '公益'; // 公益與其他類別（含舊資料的「招待」）
   const [plan, zone] = label.split('・');
+  if (/現金購票/.test(plan)) return '現金購票';
   const gift = /贈/.test(zone ?? '');
   if (/尊榮/.test(plan)) return gift ? '尊榮贈席' : '尊榮';
   if (/感恩|買五送一/.test(plan)) return gift ? '感恩贈席' : '感恩';
   return '其他';
 }
-const ORDER = ['尊榮', '尊榮贈席', '感恩', '感恩贈席', '公益', '網紅', 'VIP', '3F 贈票', '年代'];
+const ORDER = ['尊榮', '尊榮贈席', '感恩', '感恩贈席', '現金購票', '公益', '網紅', 'VIP', '3F 贈票', '年代'];
 /** 沒有票也一直顯示的框 */
 const ALWAYS = new Set(['3F 贈票', '年代']);
 
