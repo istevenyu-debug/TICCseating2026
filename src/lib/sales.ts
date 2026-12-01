@@ -220,7 +220,7 @@ export async function salesOverview(db: Db, now = new Date()) {
 
   const silver = await eraSales(db, ev.id);
 
-  /* 2M 依組合方案（尊榮席、感恩席…）：已售組、待確認組、已付未劃、VIP／公益佔用、還可賣幾組 */
+  /* 2M 依組合方案（尊榮席、感恩席…）：已售組、待確認組、已付未劃、VIP／公益／網紅佔用、還可賣幾組 */
   const vipRows = await db.select({ zoneId: t.eventSeat.zoneId, n: sql<number>`count(*)::int` }).from(t.eventSeat)
     .innerJoin(t.venueSeat, eq(t.venueSeat.id, t.eventSeat.seatId)).innerJoin(t.orders, eq(t.orders.id, t.eventSeat.orderId))
     .where(and(eq(t.eventSeat.eventId, ev.id), eq(t.venueSeat.floor, '2M'), eq(t.orders.vip, true), inArray(t.eventSeat.status, ['sold', 'pending'])))
@@ -280,10 +280,10 @@ export async function salesOverview(db: Db, now = new Date()) {
   };
   const hall = [
     { key: '2M', label: '2M（1–12 排）', by: '本系統', total: m2.length, sold: named(m2), left: m2.length - named(m2) - cnt(m2, 'pending'), refunded: 0, prices: [] as { price: number; n: number }[],
-      note: notes(m2, [m2Vip ? `VIP／公益已填名 ${m2Vip}` : '', m2VipBlank ? `VIP／公益未填名 ${m2VipBlank}` : '']) },
+      note: notes(m2, [m2Vip ? `VIP／公益／網紅已填名 ${m2Vip}` : '', m2VipBlank ? `VIP／公益／網紅未填名 ${m2VipBlank}` : '']) },
     { ...mid, note: '' },
     { key: '3F側', label: '3F 兩側（左2／右2）', by: '我們', total: sideSeats.length, sold: named(sideSeats), left: sideSeats.length - named(sideSeats) - cnt(sideSeats, 'pending'), refunded: 0, prices: [] as { price: number; n: number }[],
-      note: notes(sideSeats, [sideGift ? `贈席已填名 ${sideGift}` : '', sideVip ? `VIP／公益已填名 ${sideVip}` : '', sideVipBlank ? `VIP／公益未填名 ${sideVipBlank}` : '',
+      note: notes(sideSeats, [sideGift ? `贈席已填名 ${sideGift}` : '', sideVip ? `VIP／公益／網紅已填名 ${sideVip}` : '', sideVipBlank ? `VIP／公益／網紅未填名 ${sideVipBlank}` : '',
         sideVol.length ? `志工席位置 ${sideVol.length} 席（志工已填名 ${sideVolNamed}）` : '']) },
     mapRow(eraRow('4F', '4F（28–41 排）')),
     mapRow(eraRow('5F', '5F（42–55 排）')),

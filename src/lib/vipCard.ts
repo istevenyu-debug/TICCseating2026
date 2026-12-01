@@ -24,11 +24,19 @@ import { seatLabel } from './layout';
 import { isGearUsage } from './gear';
 import type { ViewSeatStatus } from './booking';
 
-export type VcKind = 'vip' | 'charity';
-const KEYS: Record<VcKind, string> = { vip: 'vipcard', charity: 'vipcard.charity' };
-const CAT: Record<VcKind, string> = { vip: 'VIP', charity: '公益' };
-const ROLE: Record<VcKind, string> = { vip: 'VIP負責人', charity: '公益負責人' };
-export const VC_LABEL: Record<VcKind, string> = { vip: 'VIP', charity: '公益' };
+/** vip＝2 樓 VIP；charity＝公益；influencer＝網紅（公關用、免費，12-01；和公益共用三樓兩側） */
+export type VcKind = 'vip' | 'charity' | 'influencer';
+export const VC_KINDS: VcKind[] = ['vip', 'charity', 'influencer'];
+const KEYS: Record<VcKind, string> = { vip: 'vipcard', charity: 'vipcard.charity', influencer: 'vipcard.influencer' };
+const CAT: Record<VcKind, string> = { vip: 'VIP', charity: '公益', influencer: '網紅' };
+const ROLE: Record<VcKind, string> = { vip: 'VIP負責人', charity: '公益負責人', influencer: '網紅負責人' };
+export const VC_LABEL: Record<VcKind, string> = { vip: 'VIP', charity: '公益', influencer: '網紅' };
+/** 類別 → 哪一種連結（舊資料空白／招待＝VIP） */
+export const kindOfCat = (cat: string | null | undefined): VcKind => cat === '公益' ? 'charity' : cat === '網紅' ? 'influencer' : 'vip';
+/** 寄信時負責人加的話：放在信裡用這兩個記號包起來，ticketMail 另外畫一塊 */
+export const NOTE_OPEN = '〔負責人的話〕';
+export const NOTE_CLOSE = '〔/負責人的話〕';
+const NOTE_MAX = 500;
 const CHARITY_USAGE = 'hold-charity';
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const OTP_MIN = 10;
@@ -105,7 +113,7 @@ export function adminView(l: VipCardLink | null) {
 
 async function linkOf(db: Db, code: string, admin = false) {
   let l: VipCardLink | null = null;
-  for (const k of ['vip', 'charity'] as const) { const x = await getVipCard(db, k); if (x && x.code === code) l = x; }
+  for (const k of VC_KINDS) { const x = await getVipCard(db, k); if (x && x.code === code) l = x; }
   if (!l) throw new BookingError('LINK_NOT_FOUND', '連結不存在或已更換，請向主辦方索取新連結。');
   if (l.status !== 'on' && !admin) throw new BookingError('LINK_CLOSED', '這條連結目前停用中，請聯絡主辦方。');
   return l;
@@ -211,7 +219,7 @@ export async function receiptConfirm(db: Db, token: string, now = new Date()) {
   if (has) return { confirmedAt: has };
   const value = JSON.stringify({ at: now.toISOString() });
   await db.insert(t.appSetting).values({ key: RKEY(o.id), value }).onConflictDoNothing();
-  const kind: VcKind = o.vipCat === '公益' ? 'charity' : 'vip';
+  const kind = kindOfCat(o.vipCat);
   const seats = (await ticketData(db, [o.id])).tickets.map((x) => x.label).join('、');
   await log(db, `收件人:${o.buyerName ?? ''}`, 'vipcard_receipt', `order:${o.id}`, kind, `確認收到：${o.buyerName ?? ''}（${seats}）`);
   return { confirmedAt: now.toISOString() };
@@ -237,6 +245,7 @@ export async function vipCardPage(db: Db, code: string, token: VcAuth, now = new
   const used = tickets.length ? await db.select({ serial: t.checkin.serial }).from(t.checkin).where(and(eq(t.checkin.eventId, ev.id), inArray(t.checkin.serial, tickets.map((x) => x.serial)))) : [];
   const notes = os.length ? await db.select().from(t.notification).where(and(inArray(t.notification.orderId, os.map((o) => o.id)), eq(t.notification.channel, 'email'))).orderBy(desc(t.notification.createdAt)) : [];
   const rcpt = await receiptsOf(db, os.map((o) => o.id));
+  const lastNote = await lastNotes(db, os.map((o) => o.id));
   const seats = await db.select({ id: t.venueSeat.id, x: t.venueSeat.x, y: t.venueSeat.y, floor: t.venueSeat.floor }).from(t.venueSeat).where(inArray(t.venueSeat.id, tickets.map((x) => x.seatId).concat('-')));
   const pos = (id: string) => { const s = seats.find((x) => x.id === id); return s ? (s.floor === '2M' ? 0 : 1e7) + s.y * 1000 + s.x : 0; };
   const cards = [...tickets].sort((a, b) => pos(a.seatId) - pos(b.seatId)).map((tk) => {
@@ -248,7 +257,7 @@ export async function vipCardPage(db: Db, code: string, token: VcAuth, now = new
       serial: tk.serial, value: qrValue(secret, tk.serial), seat: tk.label, seatId: tk.seatId, name: blankName(tk.holderName) ? '' : tk.holderName, needName: blankName(tk.holderName), org: o.vipOrg,
       orderId: o.id, email: o.buyerEmail ?? '', sentAt: sent?.sentAt?.toISOString() ?? null,
       sending: !!queued && (!queued.sendAfter || queued.sendAfter <= now), failed: !sent && !queued && n.some((x) => x.status === 'failed'),
-      receivedAt: rcpt.get(o.id) ?? null, entered: used.some((u) => u.serial === tk.serial),
+      receivedAt: rcpt.get(o.id) ?? null, entered: used.some((u) => u.serial === tk.serial), lastNote: lastNote.get(o.id) ?? '',
     };
   });
   return {
@@ -257,8 +266,44 @@ export async function vipCardPage(db: Db, code: string, token: VcAuth, now = new
   };
 }
 
-/** 寄一筆（已驗過權限與範圍）：存 Email、清掉排程、寄一封有 QR 與「確認收到」按鈕的信；2 分鐘內不重寄 */
-async function sendOne(db: Db, actor: string, kind: VcKind, o: typeof t.orders.$inferSelect, email: string, base: string, now: Date) {
+/** 負責人加的話：去掉記號、限長 */
+const cleanNote = (s: string | undefined) => (s ?? '').replace(/〔\/?負責人的話〕/g, '').replace(/\r/g, '').trim().slice(0, NOTE_MAX);
+/** 系統產生的信（寄出用的文字；負責人的話夾在稱呼後面） */
+function mailText(evName: string, name: string, seats: string, url: string, note: string) { // 演出時間由 ticketMail 放在最上面，這裡不重複
+  return `【${evName}】${name} 您好，${note ? `${NOTE_OPEN}${note}${NOTE_CLOSE}` : ''}主辦單位誠摯邀請您蒞臨，已為您保留座位：${seats}。入場 QR code 附在本信。收到後請按下方按鈕確認收到，謝謝：${url}`;
+}
+/** 上次寄這筆時加的話（再寄一次時帶出來） */
+async function lastNotes(db: Db, orderIds: number[]) {
+  const m = new Map<number, string>();
+  if (!orderIds.length) return m;
+  const rows = await db.select().from(t.auditLog).where(and(eq(t.auditLog.action, 'vipcard_send'), inArray(t.auditLog.target, orderIds.map((id) => `order:${id}`)))).orderBy(desc(t.auditLog.id));
+  for (const r of rows) {
+    const id = Number(r.target.slice(6));
+    if (m.has(id)) continue;
+    try { m.set(id, (JSON.parse(r.detail ?? '{}') as { note?: string }).note ?? ''); } catch { m.set(id, ''); }
+  }
+  return m;
+}
+/**
+ * 信件預覽：讓負責人看系統產生的信長什麼樣子，再自己加一段話（12-01）。
+ * 樣子跟 ticketMail 一樣：標題、稱呼、（負責人的話）、演出時間、內文、「確認收到」按鈕、每席 QR。
+ */
+export async function vipCardMailPreview(db: Db, code: string, token: VcAuth, orderId: number, now = new Date()) {
+  const l = await authed(db, code, token, now);
+  const ev = await ev0(db);
+  const o = await scopeOrder(db, ev.id, l.k, orderId);
+  const seats = (await ticketData(db, [o.id])).tickets.map((x) => x.label);
+  const when = ev.showAt.toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', year: 'numeric', month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
+  return {
+    subject: `【${ev.name}】劃位成功通知`, title: '劃位成功', greet: `${o.buyerName ?? ''} 您好：`,
+    paras: [`演出時間：${when}・台北國際會議中心 大會堂`, `主辦單位誠摯邀請您蒞臨，已為您保留座位：${seats.join('、')}。`, '入場 QR code 附在本信。', '收到後請按下方按鈕確認收到，謝謝'],
+    button: '確認收到', qr: seats.length, foot: '每個 QR code 只能入場一次，請勿轉傳給他人。', lastNote: (await lastNotes(db, [o.id])).get(o.id) ?? '', max: NOTE_MAX,
+  };
+}
+
+/** 寄一筆（已驗過權限與範圍）：存 Email、清掉排程、寄一封有 QR 與「確認收到」按鈕的信；2 分鐘內不重寄；note＝負責人加的話 */
+async function sendOne(db: Db, actor: string, kind: VcKind, o: typeof t.orders.$inferSelect, email: string, base: string, now: Date, rawNote = '') {
+  const note = cleanNote(rawNote);
   const ev = await ev0(db);
   if (!email) throw new BookingError('INVALID', '請填 Email。');
   if (!EMAIL.test(email)) throw new BookingError('INVALID', 'Email 格式不對');
@@ -267,24 +312,23 @@ async function sendOne(db: Db, actor: string, kind: VcKind, o: typeof t.orders.$
   const ago = last ? now.getTime() - last.createdAt.getTime() : -1;
   if (last && ago >= 0 && ago < 120_000) throw new BookingError('TOO_MANY', '剛剛寄過了，請 2 分鐘後再試。');
   const seats = (await ticketData(db, [o.id])).tickets.map((x) => x.label).join('、');
-  const when = ev.showAt.toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
-  const content = `【${ev.name}】${o.buyerName ?? ''} 您好，主辦單位誠摯邀請您蒞臨，已為您保留座位：${seats}。演出時間 ${when}。入場 QR code 附在本信。收到後請按下方按鈕確認收到，謝謝：${await receiptUrl(db, o.id, base)}`;
+  const content = mailText(ev.name, o.buyerName ?? '', seats, await receiptUrl(db, o.id, base), note);
   await db.transaction(async (tx) => {
     await tx.delete(t.notification).where(and(eq(t.notification.orderId, o.id), eq(t.notification.status, 'queued')));
     await tx.update(t.orders).set({ buyerEmail: email, notifyMode: 'now' }).where(eq(t.orders.id, o.id));
     await tx.insert(t.notification).values({ orderId: o.id, linkId: o.linkId, channel: 'email', template: 'order_confirmed', recipient: email, content, createdAt: now });
-    await tx.insert(t.auditLog).values({ actor, action: 'vipcard_send', target: `order:${o.id}`, detail: JSON.stringify({ kind, text: `寄出 ${o.buyerName ?? ''}（${seats}）→ ${email}`, email, before: o.buyerEmail }) });
+    await tx.insert(t.auditLog).values({ actor, action: 'vipcard_send', target: `order:${o.id}`, detail: JSON.stringify({ kind, text: `寄出 ${o.buyerName ?? ''}（${seats}）→ ${email}${note ? '（有加一段話）' : ''}`, email, before: o.buyerEmail, note }) });
   });
   return { to: email };
 }
 
 /** 寄給本人：可填新 Email（會存進那筆資料）；寄一封只有他自己 QR 的信 */
-export async function vipCardSend(db: Db, code: string, token: VcAuth, v: { orderId: number; email?: string }, base: string, now = new Date()) {
+export async function vipCardSend(db: Db, code: string, token: VcAuth, v: { orderId: number; email?: string; note?: string }, base: string, now = new Date()) {
   const l = await authed(db, code, token, now);
   const ev = await ev0(db);
   const o = await scopeOrder(db, ev.id, l.k, v.orderId);
   const email = (v.email ?? '').trim().toLowerCase() || o.buyerEmail || '';
-  return sendOne(db, l.actor, l.k, o, email, base, now);
+  return sendOne(db, l.actor, l.k, o, email, base, now, v.note);
 }
 
 /** 「已寄過」：有寄成功的、或正在寄的（排在演出前自動寄、還沒到時間的不算） */
@@ -298,7 +342,7 @@ async function sentOrders(db: Db, orderIds: number[], now: Date) {
  * 全部寄出：先預覽（dry）＝只列「還沒寄過、有 Email」的；確認時只寄預覽清單裡、而且現在仍是「還沒寄過、有 Email、Email 沒變」的。
  * 已寄過的一律不寄（要補寄請用那張卡的「再寄一次」）。
  */
-export async function vipCardSendAll(db: Db, code: string, token: VcAuth, v: { dry: boolean; pick?: { orderId: number; email: string }[] }, base: string, now = new Date()) {
+export async function vipCardSendAll(db: Db, code: string, token: VcAuth, v: { dry: boolean; pick?: { orderId: number; email: string; note?: string }[] }, base: string, now = new Date()) {
   const l = await authed(db, code, token, now);
   const ev = await ev0(db);
   const os = await scopeOrders(db, ev.id, l.k);
@@ -321,7 +365,7 @@ export async function vipCardSendAll(db: Db, code: string, token: VcAuth, v: { d
     const o = todo.find((x) => x.id === p.orderId);
     if (!o) { skipped.push({ orderId: p.orderId, why: '已寄過或已取消' }); continue; }
     if (o.buyerEmail !== p.email.trim().toLowerCase() && o.buyerEmail !== p.email) { skipped.push({ orderId: o.id, why: 'Email 已變更，請重新整理' }); continue; }
-    try { done.push({ orderId: o.id, ...(await sendOne(db, l.actor, l.k, o, o.buyerEmail!, base, now)) }); } catch (e) { skipped.push({ orderId: o.id, why: (e as Error).message }); }
+    try { done.push({ orderId: o.id, ...(await sendOne(db, l.actor, l.k, o, o.buyerEmail!, base, now, p.note)) }); } catch (e) { skipped.push({ orderId: o.id, why: (e as Error).message }); }
   }
   return { ...preview, done, skipped };
 }
@@ -399,6 +443,8 @@ type SelfSeat = Awaited<ReturnType<typeof selfSeats>>[number];
 /** 座位圖上「已有人」的底色（假票種，只給圖例用） */
 const TAKEN_GIFT = { id: -2, name: '揪團贈席（已有人）', color: '#ee8fb3' }; // 圖上不能選的座位會變淡（45%），顏色要深一點才看得出
 const TAKEN_CHARITY = { id: -3, name: '公益（已有人）', color: '#6fca93' };
+const TAKEN_INFLUENCER = { id: -4, name: '網紅（已有人）', color: '#a98be6' };
+const TAKEN_OF: Record<string, typeof TAKEN_GIFT> = { 公益: TAKEN_CHARITY, 網紅: TAKEN_INFLUENCER };
 /**
  * 公益可以劃的座位池（11-29 使用者：比較單純）：「保留：公益」＋三樓兩側（左2、右2）用途是可售的座位。
  * 有人（有名字）的不能劃＝看 status；中間三區（年代）一定鎖住；器材位不行。
@@ -407,9 +453,9 @@ function charityPool(s: { usage: string; usageName: string; sellable: boolean; f
   if (isGearUsage({ code: s.usage, name: s.usageName })) return false;
   return s.usage === CHARITY_USAGE || (s.floor === '3F' && ['L2', 'R2'].includes(s.block) && s.sellable);
 }
-const inRange = (kind: VcKind, s: SelfSeat, vipInstalled: boolean) => kind === 'charity' ? s.seatType !== 'vip' || vipInstalled
+const inRange = (kind: VcKind, s: SelfSeat, vipInstalled: boolean) => kind !== 'vip' ? s.seatType !== 'vip' || vipInstalled
   : (s.seatType === 'vip' ? vipInstalled : s.seatType !== 'wheelchair' && s.rowNo != null && s.rowNo >= 1 && s.rowNo <= VIP_SELF_ROWS);
-const canTake = (kind: VcKind, s: SelfSeat) => s.status === 'free' && (kind === 'charity' ? charityPool(s)
+const canTake = (kind: VcKind, s: SelfSeat) => s.status === 'free' && (kind !== 'vip' ? charityPool(s)
   : !['join-gift', 'era-sold'].includes(s.usage) && (s.sellable || s.seatType === 'vip'));
 
 export async function vipCardSeatMap(db: Db, code: string, token: VcAuth, now = new Date()) {
@@ -420,25 +466,25 @@ export async function vipCardSeatMap(db: Db, code: string, token: VcAuth, now = 
   const zones = floors.length ? await db.select().from(t.priceZone).where(and(eq(t.priceZone.eventId, ev.id), inArray(t.priceZone.floor, floors))) : [];
   // 已有人的座位用底色分（11-29 使用者）：揪團贈席＝粉紅、公益＝淺綠，其他照舊灰色
   const oids = [...new Set(rows.filter((s) => s.orderId && s.status !== 'free').map((s) => s.orderId!))];
-  const charityOrders = new Set<number>();
+  const catOf = new Map<number, number>(); // 訂單 → 底色（公益淺綠、網紅淺紫）
   for (let i = 0; i < oids.length; i += 1000) {
     for (const o of await db.select({ id: t.orders.id, vip: t.orders.vip, cat: t.orders.vipCat }).from(t.orders).where(inArray(t.orders.id, oids.slice(i, i + 1000)))) {
-      if (o.vip && o.cat !== 'VIP') charityOrders.add(o.id);
+      if (o.vip && o.cat !== 'VIP') catOf.set(o.id, (TAKEN_OF[o.cat] ?? TAKEN_CHARITY).id);
     }
   }
-  const takenZone = (s: SelfSeat) => (s.status !== 'sold' ? 0 : !s.orderId && s.floor === '3F' ? TAKEN_GIFT.id : s.orderId && charityOrders.has(s.orderId) ? TAKEN_CHARITY.id : 0);
+  const takenZone = (s: SelfSeat) => (s.status !== 'sold' ? 0 : !s.orderId && s.floor === '3F' ? TAKEN_GIFT.id : s.orderId ? catOf.get(s.orderId) ?? 0 : 0);
   const taken = rows.map(takenZone);
   return {
     kind: l.k, vipInstalled: ev.vipInstalled, rows: VIP_SELF_ROWS, floors, free: rows.filter((s) => canTake(l.k, s)).length,
     zones: [...zones.map((z) => ({ id: z.id, name: z.name, color: z.color, gift: z.price === 0 })),
-      ...[TAKEN_GIFT, TAKEN_CHARITY].filter((z) => taken.includes(z.id)).map((z) => ({ ...z, gift: false }))],
+      ...[TAKEN_GIFT, TAKEN_CHARITY, TAKEN_INFLUENCER].filter((z) => taken.includes(z.id)).map((z) => ({ ...z, gift: false }))],
     seats: rows.map((s, i) => taken[i] ? ({
       id: s.id, x: s.x, y: s.y, no: s.seatNo, type: s.seatType, code: s.code, label: seatLabel(s), bundle: null as string | null, floor: s.floor,
       zoneId: taken[i], status: 'blocked' as ViewSeatStatus, // 有色但不能選
     }) : ({
       id: s.id, x: s.x, y: s.y, no: s.seatNo, type: s.seatType, code: s.code, label: seatLabel(s), bundle: null as string | null, floor: s.floor,
       // 公益：不是保留席的空位不上色（看起來就是不能選）
-      zoneId: l.k === 'charity' && s.status === 'free' && !canTake(l.k, s) ? -1 : s.zoneId,
+      zoneId: l.k !== 'vip' && s.status === 'free' && !canTake(l.k, s) ? -1 : s.zoneId,
       status: (canTake(l.k, s) ? 'free' : s.status !== 'free' ? 'sold' : 'blocked') as ViewSeatStatus,
     })),
   };

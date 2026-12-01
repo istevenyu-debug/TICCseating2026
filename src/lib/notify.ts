@@ -242,7 +242,7 @@ function partsOf(text: string) {
   return { ev, url, greet, paras };
 }
 
-export function mailLayout(o: { ev: string; title: string; greet?: string; paras: string[]; url?: string; button?: string; extraHtml?: string; note?: string; fromName?: string }) {
+export function mailLayout(o: { ev: string; title: string; greet?: string; lead?: string; paras: string[]; url?: string; button?: string; extraHtml?: string; note?: string; fromName?: string }) {
   const C = { ink: '#1f2a44', muted: '#6b7488', line: '#e3e7ef', brand: '#7a5a1e', bg: '#f6f3ec', btn: '#8a6a2a' };
   // 「您選的座位：A、B、C。」這類清單：拆成一行一個，方便核對
   const p = (x: string) => {
@@ -264,6 +264,7 @@ export function mailLayout(o: { ev: string; title: string; greet?: string; paras
   </td></tr>
   <tr><td style="padding:20px 28px 8px;font-size:15px;line-height:1.8">
     ${o.greet ? `<p style="margin:0 0 12px;font-weight:700">${esc(o.greet)}</p>` : ''}
+    ${o.lead ? `<div style="margin:0 0 14px;padding:10px 14px;border-left:4px solid ${C.brand};background:#fbfaf6">${esc(o.lead).replace(/\n/g, '<br>')}</div>` : ''}
     ${o.paras.map(p).join('')}
     ${o.url ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 14px"><tr><td style="background:${C.btn};border-radius:8px">
       <a href="${esc(o.url)}" style="display:inline-block;padding:13px 30px;color:#ffffff;text-decoration:none;font-size:16px;font-weight:700">${esc(o.button ?? '開啟連結')}</a></td></tr></table>
@@ -349,11 +350,14 @@ export async function ticketMail(db: Db, orderId: number, text: string, fromName
         <b>電子發票</b> <span style="font-family:monospace;font-size:16px">${esc(inv.invoiceNo)}</span>${inv.env !== 'prod' ? '<span style="color:#b45309">（測試，非正式發票）</span>' : ''}<br>
         開立日期 ${esc(inv.invoiceDate.slice(0, 10))}・隨機碼 ${esc(inv.randomNumber)}<br>
         <span style="color:#5b6579">${esc(inv.buyer)}。可至財政部電子發票整合服務平台查詢。</span></div>`;
+  // 票卡頁負責人加的話（〔負責人的話〕…〔/負責人的話〕）：另外畫一塊，不拆句
+  const nm = text.match(/〔負責人的話〕([\s\S]*?)〔\/負責人的話〕/);
+  if (nm) text = text.replace(nm[0], ' ');
   const { greet, paras, url } = partsOf(text);
   // VIP／公益票卡頁寄的信：有「確認收到」按鈕（/vr/…；開頁面後還要再按一次才算）
   const receipt = /\/vr\/\d+-[0-9a-f]+$/.test(url) ? url : undefined;
   const html = mailLayout({
-    ev: event.name, title: '劃位成功', greet, paras: [`演出時間：${when}・台北國際會議中心 大會堂`, ...paras.filter((x) => !/QR code 請至|入場時請出示/.test(x))],
+    ev: event.name, title: '劃位成功', greet, lead: nm?.[1].trim() || undefined, paras: [`演出時間：${when}・台北國際會議中心 大會堂`, ...paras.filter((x) => !/QR code 請至|入場時請出示/.test(x))],
     url: receipt, button: '確認收到',
     extraHtml: `${invHtml}<p style="margin:6px 0 10px;font-weight:700">入場時請出示以下 QR code（每張票一個，可截圖保存）</p>${cards.join('')}`,
     note: '每個 QR code 只能入場一次，請勿轉傳給他人。', fromName,

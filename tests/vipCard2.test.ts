@@ -12,7 +12,7 @@ import { ticketMail } from '@/lib/notify';
 import { createGates, scan } from '@/lib/ticket';
 import { qrSecret, qrValue } from '@/lib/qr';
 import {
-  receiptConfirm, receiptView, sendVipOtp, setVipCard, verifyVipOtp, vipCardBook, vipCardCancel, vipCardName, vipCardPage, vipCardSeatMap, vipCardSend, vipCardSendAll,
+  receiptConfirm, receiptView, sendVipOtp, setVipCard, verifyVipOtp, vipCardBook, vipCardCancel, vipCardName, vipCardPage, vipCardSeatMap, vipCardSend, vipCardSendAll, vipCardMailPreview,
 } from '@/lib/vipCard';
 
 let db: Db;
@@ -211,5 +211,45 @@ describe('公益票卡連結', () => {
     expect(p.log.find((x) => x.text.includes('張三'))!.text).toContain('舊 QR 已失效');
     // 取消後可以重新劃（VIP 頁不能劃 5-1 以外的公益保留席，這裡只確認座位已空出）
     expect(await msg(vipCardCancel(db, ch, ct, { orderId: b.orderId, seatId: '6-1' }, at(8)))).toContain('找不到');
+  });
+});
+
+describe('網紅票卡連結（12-01）＋寄信前看內容、加一段話', () => {
+  it('網紅：自己一份清單；和公益共用三樓兩側（可售空位）；圖上公益淺綠、網紅淺紫；寄信可加一段話，信裡看得到', async () => {
+    const { ch, ct } = await setup();
+    const inf = await setVipCard(db, '網管', { name: '周公關', email: 'pr@example.com' }, 'influencer');
+    const it2 = await login(inf!.code, 'pr@example.com');
+    await presetFloor3(db, '網管', 'sideSale'); // 兩側空位＝可售
+    const side = (await db.select({ id: t.venueSeat.id }).from(t.venueSeat).where(and(eq(t.venueSeat.floor, '3F'), eq(t.venueSeat.block, 'R2'))).orderBy(t.venueSeat.y, t.venueSeat.x)).map((x) => x.id);
+    await vipCardBook(db, ch, ct, { seats: [{ seatId: side[0], name: '公益甲' }] }, at(1));
+    await vipCardBook(db, inf!.code, it2, { seats: [{ seatId: side[1], name: '網紅乙', email: 'kol@x.com' }], org: '乙工作室' }, at(1));
+    // 各看各的
+    expect((await vipCardPage(db, ch, ct, at(2))).cards.map((c) => c.name)).toEqual(['公益甲']);
+    const pi = await vipCardPage(db, inf!.code, it2, at(2));
+    expect([pi.kind, pi.label, pi.cards.map((c) => c.name)]).toEqual(['influencer', '網紅', ['網紅乙']]);
+    const [o] = await db.select().from(t.orders).where(eq(t.orders.buyerName, '網紅乙'));
+    expect(o.vipCat).toBe('網紅');
+    // 共用一區：公益劃走的網紅不能劃
+    expect(await msg(vipCardBook(db, inf!.code, it2, { seats: [{ seatId: side[0], name: '丙' }] }, at(3)))).toContain('不能選');
+    const m = await vipCardSeatMap(db, inf!.code, it2, at(3));
+    const z = (id: string) => m.seats.find((x) => x.id === id)!.zoneId;
+    expect([z(side[0]), z(side[1])]).toEqual([-3, -4]);
+    // 信件預覽＋加一段話
+    const pv = await vipCardMailPreview(db, inf!.code, it2, o.id, at(3));
+    expect(pv.greet).toBe('網紅乙 您好：');
+    expect(pv.paras.join('')).toContain('已為您保留座位');
+    expect(pv.lastNote).toBe('');
+    await vipCardSend(db, inf!.code, it2, { orderId: o.id, note: '謝謝妳一直幫忙分享！\n當天見〔/負責人的話〕' }, BASE, at(4));
+    const mail = (await emails()).filter((x) => x.template === 'order_confirmed').at(-1)!;
+    expect(mail.content).toContain('〔負責人的話〕謝謝妳一直幫忙分享！\n當天見〔/負責人的話〕');
+    const { html } = await ticketMail(db, o.id, mail.content);
+    expect(html).toContain('謝謝妳一直幫忙分享！<br>當天見');
+    expect(html).not.toContain('〔負責人的話〕');
+    expect(html).toContain('網紅乙 您好');
+    expect((await vipCardMailPreview(db, inf!.code, it2, o.id, at(5))).lastNote).toBe('謝謝妳一直幫忙分享！\n當天見'); // 再寄一次會帶出來
+    expect((await vipCardPage(db, inf!.code, it2, at(5))).log.map((x) => x.what)).toEqual(['send', 'book']);
+    // 驗票看板：網紅自己一框
+    const { boardData } = await import('@/lib/checkinBoard');
+    expect((await boardData(db)).boxes.find((b) => b.name === '網紅')?.total).toBe(1);
   });
 });

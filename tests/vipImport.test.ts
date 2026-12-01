@@ -79,7 +79,7 @@ describe('VIP／公益 Excel 匯入', () => {
     expect(r.failed).toEqual([]);
     expect(r.done).toHaveLength(4);
     expect(r.newCats).toEqual(['偏鄉']);
-    expect(await getVipCats(db)).toEqual(['VIP', '公益', '偏鄉']);
+    expect(await getVipCats(db)).toEqual(['VIP', '公益', '網紅', '偏鄉']);
     const v = (await listVips(db)).list;
     const g = v.find((x) => x.org === '乙基金會')!;
     expect(g).toMatchObject({ cat: '公益', name: '張三 秘書', email: 'z3@y.org', mode: 'none', referrer: '陳推薦' });
