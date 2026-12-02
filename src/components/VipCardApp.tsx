@@ -116,10 +116,11 @@ export default function VipCardApp({ code }: { code: string }) {
     setToken(r.data.token);
     await load(r.data.token);
   }
-  const badge = data?.kind === 'charity' ? '公益貴賓席' : data?.kind === 'influencer' ? '網紅貴賓席' : 'VIP 貴賓席';
+  const badge = data?.kind === 'charity' ? '公益貴賓席' : data?.kind === 'influencer' ? '貴賓席' : 'VIP 貴賓席';
+  const rr = data?.kind === 'influencer'; // 網紅：「R 貴賓席 Я」草寫 R 與左右翻轉的 R（12-02 使用者）
   async function img(c: Card, how: 'copy' | 'down') {
     if (!data) return;
-    const x = { seat: c.seat, name: c.name, org: c.org, serial: c.serial, value: c.value, eventName: data.event.name, showAt: data.event.showAt, badge, prefix: data.kind === 'charity' ? 'GY' : data.kind === 'influencer' ? 'KOL' : 'VIP' };
+    const x = { seat: c.seat, name: c.name, org: c.org, serial: c.serial, value: c.value, eventName: data.event.name, showAt: data.event.showAt, badge, rr, prefix: data.kind === 'charity' ? 'GY' : data.kind === 'influencer' ? 'KOL' : 'VIP' };
     try {
       if (how === 'copy') { await copyCard(x); setImgMsg({ serial: c.serial, ok: true, text: '已複製，到電腦版 LINE 對話框按 Ctrl+V 貼上' }); }
       else { await downloadCard(x); setImgMsg({ serial: c.serial, ok: true, text: '已下載圖片' }); }
@@ -343,7 +344,7 @@ export default function VipCardApp({ code }: { code: string }) {
       {list.map((c) => (
         <div key={c.serial} style={{ padding: '14px 0 10px' }}>
           <div style={{ maxWidth: 340, margin: '0 auto', background: '#fff', border: '4px solid #8a6a2a', borderRadius: 18, padding: '18px 16px 14px', textAlign: 'center', color: '#1f2a44' }}>
-            <div style={{ display: 'inline-block', background: '#8a6a2a', color: '#fff', borderRadius: 999, padding: '3px 16px', fontWeight: 700, fontSize: 14, letterSpacing: 2 }}>{badge}</div>
+            <div style={{ display: 'inline-block', background: '#8a6a2a', color: '#fff', borderRadius: 999, padding: rr ? '3px 14px 5px' : '3px 16px', fontWeight: 700, fontSize: 14, letterSpacing: 2 }}>{rr ? <><span className="rr" aria-hidden>R</span><span style={{ margin: '0 8px 0 10px' }}>{badge}</span><span className="rr flip" aria-hidden>R</span></> : badge}</div>
             <div style={{ fontSize: 30, fontWeight: 800, marginTop: 10, lineHeight: 1.15 }}>{c.seat}</div>
             <div style={{ fontSize: 22, fontWeight: 700, marginTop: 4 }}>{c.name || <span style={{ color: '#b45309', fontSize: 16 }}>（尚未填姓名）</span>}</div>
             {c.org && <div style={{ fontSize: 14, color: '#6b7488' }}>{c.org}</div>}

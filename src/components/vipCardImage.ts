@@ -4,7 +4,7 @@
  * 把 VIP 票卡畫成一張 PNG（桌機「複製圖片」貼到電腦版 LINE、「下載圖片」用）。
  * 跟畫面上的票卡同樣內容：VIP 貴賓席、座位、姓名職稱、單位、QR、序號、活動名稱、日期地點。
  */
-export type CardImg = { seat: string; name: string; org: string; serial: string; value: string; eventName: string; showAt: string; badge?: string; prefix?: string };
+export type CardImg = { seat: string; name: string; org: string; serial: string; value: string; eventName: string; showAt: string; badge?: string; prefix?: string; rr?: boolean };
 
 const FONT = '"Microsoft JhengHei", "PingFang TC", "Noto Sans TC", "Heiti TC", sans-serif';
 const GOLD = '#8a6a2a';
@@ -30,6 +30,15 @@ export async function cardBlob(c: CardImg): Promise<Blob> {
   ctx.fillStyle = GOLD;
   ctx.beginPath(); ctx.roundRect(W / 2 - 120, 44, 240, 56, 28); ctx.fill();
   ctx.fillStyle = '#fff'; ctx.font = `700 30px ${FONT}`; ctx.fillText(c.badge ?? 'VIP 貴賓席', W / 2, 73);
+  if (c.rr) {
+    // 網紅：「R 貴賓席 Я」左邊草寫 R、右邊左右翻轉的 R
+    const SCRIPT = `400 54px GreatVibes, "Snell Roundhand", "Brush Script MT", cursive`;
+    try { await document.fonts.load(SCRIPT, 'R'); } catch { /* 字型載入失敗就用備用字 */ }
+    ctx.font = SCRIPT;
+    const dx = 90; // 距中心（膠囊寬 240）
+    ctx.fillText('R', W / 2 - dx, 76);
+    ctx.save(); ctx.translate(W / 2 + dx, 76); ctx.scale(-1, 1); ctx.fillText('R', 0, 0); ctx.restore();
+  }
   // 座位、姓名、單位
   ctx.fillStyle = '#1f2a44';
   fitText(ctx, c.seat, 64, 800, W - 80); ctx.fillText(c.seat, W / 2, 160);

@@ -323,3 +323,8 @@ select.need { border-color: var(--red); }
 
 /* VIP 票卡頁：桌機一排多張 */
 .vc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(350px, 1fr)); column-gap: 16px; }
+
+/* 網紅票卡「R 貴賓席 Я」的英文草寫字（Great Vibes，SIL OFL 1.1，public/fonts/GreatVibes-OFL.txt）12-02 */
+@font-face { font-family: 'GreatVibes'; src: url('/fonts/great-vibes-latin-400.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: swap; }
+.rr { font-family: 'GreatVibes', 'Snell Roundhand', 'Brush Script MT', cursive; font-weight: 400; font-size: 1.9em; line-height: 0; vertical-align: -0.12em; display: inline-block; letter-spacing: 0; }
+.rr.flip { transform: scaleX(-1); }
