@@ -9,6 +9,7 @@ import PaidView, { type PaidData } from './PaidCardView';
 type Card = {
   serial: string; value: string; seat: string; seatId: string; name: string; needName: boolean; org: string; orderId: number; email: string;
   sentAt: string | null; sending: boolean; failed: boolean; receivedAt: string | null; entered: boolean; lastNote?: string;
+  mates?: { seat: string; name: string }[]; cc?: string[]; // 同行（同一封信）
 };
 /** 系統產生的信（給負責人看，再自己加一段話） */
 export type MailPv = { subject: string; title: string; greet: string; paras: string[]; button: string; qr: number; foot: string; lastNote: string; max: number };
@@ -17,7 +18,7 @@ type Data = { kind: 'vip' | 'charity' | 'influencer' | 'paid'; label: string; ev
 type MapProps = Parameters<typeof SeatMap>[0];
 type SeatView = { kind: 'vip' | 'charity' | 'influencer'; vipInstalled: boolean; rows: number; floors: ('2M' | '3F')[]; free: number; zones: unknown[]; seats: { id: string; label: string; status: string; floor: string }[] };
 type Preview = {
-  list: { orderId: number; name: string; org: string; email: string; seats: string[] }[]; sentCount: number;
+  list: { orderId: number; name: string; org: string; email: string; cc?: string[]; seats: string[] }[]; sentCount: number;
   noEmail: { orderId: number; name: string; seats: string[] }[]; done: { orderId: number; to: string }[]; skipped: { orderId: number; why: string }[];
 };
 type Res<T> = { ok: true; data: T } | { ok: false; message: string; code?: string };
@@ -62,6 +63,7 @@ export default function VipCardApp({ code }: { code: string }) {
   const [pick, setPick] = useState<string[]>([]);
   const [pickName, setPickName] = useState<Record<string, string>>({});
   const [pickMail, setPickMail] = useState<Record<string, string>>({});
+  const [pickWith, setPickWith] = useState<Record<string, boolean>>({}); // 跟上一位同行（寄同一封）
   const [pickOrg, setPickOrg] = useState('');
   const [bookSure, setBookSure] = useState(false);
   const [bookMsg, setBookMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -155,7 +157,7 @@ export default function VipCardApp({ code }: { code: string }) {
     if (pick.some((id) => !(pickName[id] ?? '').trim())) { setBookMsg({ ok: false, text: '每一席都要填姓名職稱' }); return; }
     if (!bookSure) { setBookSure(true); return; }
     setBookSure(false); setBusy(true);
-    const r = await call<{ count: number }>('POST', { action: 'book', seats: pick.map((id) => ({ seatId: id, name: pickName[id].trim(), email: (pickMail[id] ?? '').trim() || undefined })), org: pickOrg.trim() || undefined });
+    const r = await call<{ count: number }>('POST', { action: 'book', seats: pick.map((id, i) => ({ seatId: id, name: pickName[id].trim(), email: (pickMail[id] ?? '').trim() || undefined, withPrev: i > 0 && !!pickWith[id] })), org: pickOrg.trim() || undefined });
     setBusy(false);
     if (r.ok) {
       setBookMsg({ ok: true, text: `已劃好 ${r.data.count} 席，票卡已加在下方（還沒寄信）` });
@@ -264,7 +266,7 @@ export default function VipCardApp({ code }: { code: string }) {
             <p style={{ margin: '6px 0' }}>以下 <b>{all.list.length}</b> 筆還沒寄過、有 Email，按確定才會寄：</p>
             <div style={{ maxHeight: 320, overflow: 'auto', border: '1px solid #e3e7ef', borderRadius: 8 }}>
               <table className="tbl" style={{ width: '100%' }}><tbody>
-                {all.list.map((x) => <tr key={x.orderId}><td>{x.seats.join('、')}</td><td>{x.name}{x.org ? `（${x.org}）` : ''}<div className="mono muted" style={{ wordBreak: 'break-all' }}>{x.email}</div>
+                {all.list.map((x) => <tr key={x.orderId}><td>{x.seats.join('、')}</td><td>{x.name}{x.org ? `（${x.org}）` : ''}<div className="mono muted" style={{ wordBreak: 'break-all' }}>{[x.email, ...(x.cc ?? [])].join('、')}</div>
                   <textarea rows={2} maxLength={allPv?.max ?? 500} placeholder="想對他說的話（選填，會放在信的開頭）" value={allNote[x.orderId] ?? ''} onChange={(e) => setAllNote((m) => ({ ...m, [x.orderId]: e.target.value }))} style={{ width: '100%', marginTop: 4 }} /></td></tr>)}
               </tbody></table>
             </div>
@@ -296,12 +298,16 @@ export default function VipCardApp({ code }: { code: string }) {
             selected={new Set(pick)} onToggle={togglePick} locked={busy} onBlocked={() => setBookMsg({ ok: false, text: '只能選有顏色的空位。' })} />}
         <div className="card">
           <p style={{ marginTop: 0 }}>已選 <b>{pick.length}</b> 席{pick.length >= 20 ? '（一次最多 20 席）' : ''}</p>
-          {pick.map((id) => (
-            <div key={id} style={{ marginBottom: 8 }}>
+          {pick.map((id, i) => (
+            <div key={id} style={{ marginBottom: 8, ...(i > 0 && pickWith[id] ? { marginTop: -4, paddingLeft: 12, borderLeft: '3px solid #8a6a2a' } : {}) }}>
+              {i > 0 && <div className="small" style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-start', gap: 6, margin: '0 0 4px', color: '#7a5a1e', cursor: 'pointer' }}
+                onClick={() => { setBookSure(false); setPickWith((m) => ({ ...m, [id]: !m[id] })); }} role="checkbox" aria-checked={!!pickWith[id]}>
+                <input type="checkbox" readOnly checked={!!pickWith[id]} style={{ width: 18, height: 18, margin: 0, flex: '0 0 auto' }} />
+                <span>和上一位一起來（寄同一封信，兩人的 QR 一起寄）</span></div>}
               <label className="f">{map.seats.find((x) => x.id === id)?.label ?? id}　姓名職稱
                 <input value={pickName[id] ?? ''} maxLength={60} placeholder="例：王大明 董事長" onChange={(e) => { setBookSure(false); setPickName((m) => ({ ...m, [id]: e.target.value })); }} />
               </label>
-              <input type="email" value={pickMail[id] ?? ''} maxLength={120} placeholder="Email（選填，之後按「寄給本人」才會寄）" style={{ width: '100%', marginTop: 4 }} onChange={(e) => { setBookSure(false); setPickMail((m) => ({ ...m, [id]: e.target.value })); }} />
+              <input type="email" value={pickMail[id] ?? ''} maxLength={120} placeholder={i > 0 && pickWith[id] ? 'Email（選填；有填，這封信也會寄給他）' : 'Email（選填，之後按「寄給本人」才會寄）'} style={{ width: '100%', marginTop: 4 }} onChange={(e) => { setBookSure(false); setPickMail((m) => ({ ...m, [id]: e.target.value })); }} />
             </div>
           ))}
           {pick.length > 0 && <label className="f">單位（選填，這次選的都用同一個）<input value={pickOrg} maxLength={60} onChange={(e) => setPickOrg(e.target.value)} /></label>}
@@ -364,10 +370,11 @@ export default function VipCardApp({ code }: { code: string }) {
           </div>}
           {nameMsg?.serial === c.serial && <div className={`note small${nameMsg.ok ? '' : ' err'}`} style={{ maxWidth: 340, margin: '6px auto 0' }}>{nameMsg.text}</div>}
           <div className="card small" style={{ maxWidth: 340, margin: '8px auto 0', padding: 10 }}>
+            {!!c.mates?.length && <div style={{ marginBottom: 4, color: '#7a5a1e' }}>👥 同行：{c.mates.map((m) => `${m.name || '（未填）'}（${m.seat}）`).join('、')}・同一封信</div>}
             {c.sentAt ? <div className="ok-text">已寄給本人 {hm(c.sentAt)}</div> : c.sending ? <div>寄送中…</div> : c.failed ? <div className="err-text">上次寄送失敗，請確認 Email 後再寄</div> : null}
             {c.receivedAt ? <div className="ok-text">✅ 已確認收到 {hm(c.receivedAt)}</div> : isSent(c) ? <div className="muted">對方還沒按「確認收到」</div> : null}
             {c.email && <div className="row" style={{ gap: 6, alignItems: 'center', flexWrap: 'wrap', marginTop: 4 }}>
-              <span style={{ wordBreak: 'break-all' }}>寄到 {c.email}</span>
+              <span style={{ wordBreak: 'break-all' }}>寄到 {[c.email, ...(c.cc ?? [])].join('、')}</span>
               <button className="btn small pri" disabled={busy} onClick={() => send(c)}>{isSent(c) ? '再寄一次…' : '寄給本人…'}</button>
             </div>}
             <div className="row" style={{ gap: 6, marginTop: 6, alignItems: 'center' }}>

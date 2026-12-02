@@ -253,3 +253,36 @@ describe('網紅票卡連結（12-01）＋寄信前看內容、加一段話', ()
     expect((await boardData(db)).boxes.find((b) => b.name === '網紅')?.total).toBe(1);
   });
 });
+
+describe('同行（12-02）：兩人一筆、寄一封信', () => {
+  it('勾「和上一位一起來」→ 一筆兩席；寄一次＝信裡兩個 QR、第一位與第二位留的 Email 都收到；取消其中一席另一位不受影響', async () => {
+    const inf = await setVipCard(db, '網管', { name: '周公關', email: 'pr@example.com' }, 'influencer');
+    const tk = await login(inf!.code, 'pr@example.com');
+    await presetFloor3(db, '網管', 'sideSale');
+    const side = (await db.select({ id: t.venueSeat.id }).from(t.venueSeat).where(and(eq(t.venueSeat.floor, '3F'), eq(t.venueSeat.block, 'R2'))).orderBy(t.venueSeat.y, t.venueSeat.x)).map((x) => x.id);
+    await vipCardBook(db, inf!.code, tk, { seats: [
+      { seatId: side[0], name: '小美', email: 'mei@x.com' },
+      { seatId: side[1], name: '小美媽媽', email: 'mom@x.com', withPrev: true },
+      { seatId: side[2], name: '阿哲', email: 'zhe@x.com' },
+    ] }, at(1));
+    const p = await vipCardPage(db, inf!.code, tk, at(2));
+    const os = new Set(p.cards.map((c) => c.orderId));
+    expect(os.size).toBe(2);
+    const mei = p.cards.find((c) => c.name === '小美')!;
+    expect(mei.mates).toEqual([{ seat: expect.any(String), name: '小美媽媽' }]);
+    expect(mei.cc).toEqual(['mom@x.com']);
+    expect(p.cards.find((c) => c.name === '小美媽媽')!.orderId).toBe(mei.orderId);
+    await vipCardSend(db, inf!.code, tk, { orderId: mei.orderId }, BASE, at(3));
+    const ms = (await emails()).filter((x) => x.template === 'order_confirmed' && x.orderId === mei.orderId);
+    expect(ms.map((x) => x.recipient).sort()).toEqual(['mei@x.com', 'mom@x.com']);
+    expect(ms[0].content).toContain('小美、小美媽媽 您好');
+    const { html } = await ticketMail(db, mei.orderId, ms[0].content);
+    expect(((html ?? '').match(/序號/g) ?? []).length).toBe(2);
+    // 取消媽媽那席：小美的 QR 不變
+    const mom = p.cards.find((c) => c.name === '小美媽媽')!;
+    await vipCardCancel(db, inf!.code, tk, { orderId: mom.orderId, seatId: mom.seatId }, at(4));
+    const p2 = await vipCardPage(db, inf!.code, tk, at(5));
+    expect(p2.cards.find((c) => c.name === '小美')!.serial).toBe(mei.serial);
+    expect(p2.cards.find((c) => c.name === '小美')!.cc).toEqual([]); // 媽媽取消了，之後不再寄給她
+  });
+});

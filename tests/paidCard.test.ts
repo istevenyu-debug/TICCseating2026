@@ -20,7 +20,7 @@ async function paid(combo: string, seats: string[], name: string, email: string)
   let [c] = await db.select().from(t.combo).where(eq(t.combo.name, combo));
   if (!c) [c] = await db.insert(t.combo).values({ eventId: evId, name: combo, isSingle: false, price: 120000, floor: '2M' }).returning();
   const [lk] = await db.insert(t.inviteLink).values({ eventId: evId, code: `L${Math.random().toString(36).slice(2, 10)}`, name, phone: '0912345678', quota: seats.length, expiresAt: new Date('2026-12-09T23:59:59+08:00'), floor: '2M' }).returning();
-  await db.insert(t.preorder).values({ eventId: evId, no: `P${lk.id}`, items: [], amount: 120000, name, phone: '0912345678', email, paidAmount: 120000, last5: '12345', status: 'confirmed', linkId: lk.id });
+  await db.insert(t.preorder).values({ eventId: evId, no: `P${lk.id}`, items: [], amount: 120000, name, phone: '0912345678', email, paidAmount: 120000, last5: '12345', status: 'confirmed', linkId: lk.id, createdAt: new Date('2026-11-10T10:00:00+08:00') }); // 購買時間固定在過去（不要跟著真實時鐘）
   const [o] = await db.insert(t.orders).values({ eventId: evId, linkId: lk.id, comboId: c.id, status: 'paid', amount: 120000, buyerName: name, buyerPhone: '0912345678', buyerEmail: email, orderNo: `T1-${String(lk.id).padStart(5, '0')}` }).returning();
   await db.insert(t.orderSeat).values(seats.map((s, i) => ({ orderId: o.id, seatId: s, unitPrice: 10000, holderName: i ? `${name}${String(i + 1).padStart(2, '0')}` : name })));
   for (const s of seats) await db.update(t.eventSeat).set({ status: 'sold', orderId: o.id }).where(eq(t.eventSeat.seatId, s));

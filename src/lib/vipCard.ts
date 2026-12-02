@@ -276,6 +276,7 @@ export async function vipCardPage(db: Db, code: string, token: VcAuth, now = new
   const notes = os.length ? await db.select().from(t.notification).where(and(inArray(t.notification.orderId, os.map((o) => o.id)), eq(t.notification.channel, 'email'))).orderBy(desc(t.notification.createdAt)) : [];
   const rcpt = await receiptsOf(db, os.map((o) => o.id));
   const lastNote = await lastNotes(db, os.map((o) => o.id));
+  const ccs = await ccOf(db, os.map((o) => o.id));
   const seats = await db.select({ id: t.venueSeat.id, x: t.venueSeat.x, y: t.venueSeat.y, floor: t.venueSeat.floor }).from(t.venueSeat).where(inArray(t.venueSeat.id, tickets.map((x) => x.seatId).concat('-')));
   const pos = (id: string) => { const s = seats.find((x) => x.id === id); return s ? (s.floor === '2M' ? 0 : 1e7) + s.y * 1000 + s.x : 0; };
   const cards = [...tickets].sort((a, b) => pos(a.seatId) - pos(b.seatId)).map((tk) => {
@@ -288,6 +289,8 @@ export async function vipCardPage(db: Db, code: string, token: VcAuth, now = new
       orderId: o.id, email: o.buyerEmail ?? '', sentAt: sent?.sentAt?.toISOString() ?? null,
       sending: !!queued && (!queued.sendAfter || queued.sendAfter <= now), failed: !sent && !queued && n.some((x) => x.status === 'failed'),
       receivedAt: rcpt.get(o.id) ?? null, entered: used.some((u) => u.serial === tk.serial), lastNote: lastNote.get(o.id) ?? '',
+      // 同行：同一筆的其他人（座位、姓名）；cc＝他們留的 Email，寄信時一起收到
+      mates: tickets.filter((x) => x.orderId === o.id && x.seatId !== tk.seatId).map((x) => ({ seat: x.label, name: blankName(x.holderName) ? '' : x.holderName })), cc: ccs.get(o.id) ?? [],
     };
   });
   return {
@@ -295,6 +298,23 @@ export async function vipCardPage(db: Db, code: string, token: VcAuth, now = new
     total: os.length, sent: os.filter((o) => notes.some((x) => x.orderId === o.id && x.status === 'sent')).length, log: await recentLog(db, l.k),
   };
 }
+
+/** 同行（12-02）：同一筆訂單的其他人留的 Email，寄信時一起寄（同一封內容）。app_setting vcx.<訂單> */
+const XKEY = (orderId: number) => `vcx.${orderId}`;
+async function ccOf(db: Db, orderIds: number[]) {
+  if (!orderIds.length) return new Map<number, string[]>();
+  const rows = await db.select().from(t.appSetting).where(inArray(t.appSetting.key, orderIds.map(XKEY)));
+  if (!rows.length) return new Map<number, string[]>();
+  // 每個 Email 跟著那一席：那一席取消了就不再寄給他
+  const live = await db.select({ orderId: t.orderSeat.orderId, seatId: t.orderSeat.seatId }).from(t.orderSeat).where(inArray(t.orderSeat.orderId, rows.map((r) => Number(r.key.slice(4)))));
+  return new Map(rows.map((r) => {
+    const id = Number(r.key.slice(4));
+    const list = JSON.parse(r.value) as { seatId: string; email: string }[];
+    return [id, [...new Set(list.filter((x) => live.some((s) => s.orderId === id && s.seatId === x.seatId)).map((x) => x.email))]];
+  }));
+}
+/** 信裡的稱呼：同行的人一起稱呼（太長就「某某等 N 位」） */
+const greetName = (names: string[]) => { const u = [...new Set(names.filter(Boolean))]; const s = u.join('、'); return u.length > 1 && s.length > 18 ? `${u[0]}等 ${u.length} 位` : s; };
 
 /** 負責人加的話：去掉記號、限長 */
 const cleanNote = (s: string | undefined) => (s ?? '').replace(/〔\/?負責人的話〕/g, '').replace(/\r/g, '').trim().slice(0, NOTE_MAX);
@@ -342,15 +362,18 @@ async function sendOne(db: Db, actor: string, kind: VcKind, o: typeof t.orders.$
   // 時間差要 ≥ 0：測試用的 now 比資料庫寫入時間早時不算
   const ago = last ? now.getTime() - last.createdAt.getTime() : -1;
   if (last && ago >= 0 && ago < 120_000) throw new BookingError('TOO_MANY', '剛剛寄過了，請 2 分鐘後再試。');
-  const seats = (await ticketData(db, [o.id])).tickets.map((x) => x.label).join('、');
-  const content = mailText(kind, ev.name, o.buyerName ?? '', seats, await receiptUrl(db, o.id, base), note);
+  const tks = (await ticketData(db, [o.id])).tickets;
+  const seats = tks.map((x) => x.label).join('、');
+  const cc = ((await ccOf(db, [o.id])).get(o.id) ?? []).filter((x) => x !== email);
+  const who = tks.length > 1 ? greetName([o.buyerName ?? '', ...tks.map((x) => x.holderName)]) : o.buyerName ?? '';
+  const content = mailText(kind, ev.name, who, seats, await receiptUrl(db, o.id, base), note);
   await db.transaction(async (tx) => {
     await tx.delete(t.notification).where(and(eq(t.notification.orderId, o.id), eq(t.notification.status, 'queued')));
     await tx.update(t.orders).set({ buyerEmail: email, notifyMode: 'now' }).where(eq(t.orders.id, o.id));
-    await tx.insert(t.notification).values({ orderId: o.id, linkId: o.linkId, channel: 'email', template: 'order_confirmed', recipient: email, content, createdAt: now });
-    await tx.insert(t.auditLog).values({ actor, action: 'vipcard_send', target: `order:${o.id}`, detail: JSON.stringify({ kind, text: `寄出 ${o.buyerName ?? ''}（${seats}）→ ${email}${note ? '（有加一段話）' : ''}`, email, before: o.buyerEmail, note }) });
+    for (const to of [email, ...cc]) await tx.insert(t.notification).values({ orderId: o.id, linkId: o.linkId, channel: 'email', template: 'order_confirmed', recipient: to, content, createdAt: now });
+    await tx.insert(t.auditLog).values({ actor, action: 'vipcard_send', target: `order:${o.id}`, detail: JSON.stringify({ kind, text: `寄出 ${o.buyerName ?? ''}（${seats}）→ ${[email, ...cc].join('、')}${note ? '（有加一段話）' : ''}`, email, before: o.buyerEmail, note }) });
   });
-  return { to: email };
+  return { to: [email, ...cc].join('、') };
 }
 
 /** 寄給本人：可填新 Email（會存進那筆資料）；寄一封只有他自己 QR 的信 */
@@ -388,8 +411,9 @@ export async function vipCardSendAll(db: Db, code: string, token: VcAuth, v: { d
   const { tickets } = await ticketData(db, os.map((o) => o.id));
   const seatsOf = (id: number) => tickets.filter((x) => x.orderId === id).map((x) => x.label);
   const todo = os.filter((o) => !sent.has(o.id) && o.buyerEmail && EMAIL.test(o.buyerEmail));
+  const ccs = await ccOf(db, todo.map((o) => o.id));
   const preview = {
-    list: todo.map((o) => ({ orderId: o.id, name: o.buyerName ?? '', org: o.vipOrg, email: o.buyerEmail!, seats: seatsOf(o.id) })),
+    list: todo.map((o) => ({ orderId: o.id, name: o.buyerName ?? '', org: o.vipOrg, email: o.buyerEmail!, cc: ccs.get(o.id) ?? [], seats: seatsOf(o.id) })),
     sentCount: os.filter((o) => sent.has(o.id)).length,
     noEmail: os.filter((o) => !sent.has(o.id) && !(o.buyerEmail && EMAIL.test(o.buyerEmail))).map((o) => ({ orderId: o.id, name: o.buyerName ?? '', seats: seatsOf(o.id) })),
   };
@@ -532,11 +556,11 @@ export async function vipCardSeatMap(db: Db, code: string, token: VcAuth, now = 
 }
 
 /** 負責人自己劃位：每席一筆（類別 VIP／公益、不寄信；Email 選填只存）；任何一席不行就都不建立 */
-export async function vipCardBook(db: Db, code: string, token: VcAuth, v: { seats: { seatId: string; name: string; email?: string }[]; org?: string }, now = new Date()) {
+export async function vipCardBook(db: Db, code: string, token: VcAuth, v: { seats: { seatId: string; name: string; email?: string; withPrev?: boolean }[]; org?: string }, now = new Date()) {
   const l = await authed(db, code, token, now);
   if (l.k === 'paid') throw new BookingError('INVALID', '付費的票不能在這裡劃位、改名或取消；請聯絡主辦單位。');
   const ev = await ev0(db);
-  const list = v.seats.map((x) => ({ seatId: x.seatId, name: x.name.trim().slice(0, 60), email: (x.email ?? '').trim().toLowerCase() }));
+  const list = v.seats.map((x, i) => ({ seatId: x.seatId, name: x.name.trim().slice(0, 60), email: (x.email ?? '').trim().toLowerCase(), withPrev: i > 0 && !!x.withPrev }));
   if (!list.length) throw new BookingError('INVALID', '請先選座位');
   if (list.length > 20) throw new BookingError('INVALID', '一次最多 20 席');
   if (new Set(list.map((x) => x.seatId)).size !== list.length) throw new BookingError('INVALID', '座位重複了');
@@ -551,13 +575,24 @@ export async function vipCardBook(db: Db, code: string, token: VcAuth, v: { seat
   const org = (v.org ?? '').trim().slice(0, 60);
   const done: string[] = [];
   const lb = (id: string) => seatLabel(all.find((s) => s.id === id)!);
-  for (const x of list) {
+  // 同行（12-02）：勾「跟上一位同行」的接在上一位那一筆（一筆多席、寄一封信，裡面每人一個 QR）
+  const groups: (typeof list)[] = [];
+  for (const x of list) { if (x.withPrev && groups.length) groups[groups.length - 1].push(x); else groups.push([x]); }
+  for (const g of groups) {
+    const [h] = g;
+    // 信寄到第一位的 Email；第一位沒填就用同行裡第一個有填的
+    const main = h.email || g.find((x) => x.email)?.email || '';
     try {
-      const r = await createVip(db, l.actor, { name: x.name, phone: '', email: x.email, seatIds: [x.seatId], mode: 'none', cat: CAT[l.k], org, holders: [x.name], note: `${l.asAdmin ? `系統管理員從 ${VC_LABEL[l.k]} 票卡頁` : `${VC_LABEL[l.k]} 負責人自己`}劃位 ${tw(now)}` });
-      done.push(x.seatId);
-      await log(db, l.actor, 'vipcard_book', `order:${r.orderId}`, l.k, `劃位 ${lb(x.seatId)}：${x.name}${org ? `（${org}）` : ''}${x.email ? `，Email ${x.email}（未寄）` : ''}`, { seatId: x.seatId });
+      const r = await createVip(db, l.actor, { name: h.name, phone: '', email: main, seatIds: g.map((x) => x.seatId), mode: 'none', cat: CAT[l.k], org, holders: g.map((x) => x.name), note: `${l.asAdmin ? `系統管理員從 ${VC_LABEL[l.k]} 票卡頁` : `${VC_LABEL[l.k]} 負責人自己`}劃位 ${tw(now)}${g.length > 1 ? `（同行 ${g.length} 人）` : ''}` });
+      const ccs = g.filter((x) => x.email && x.email !== main).map((x) => ({ seatId: x.seatId, email: x.email }));
+      const cc = [...new Set(ccs.map((x) => x.email))];
+      if (ccs.length) await db.insert(t.appSetting).values({ key: XKEY(r.orderId), value: JSON.stringify(ccs) }).onConflictDoUpdate({ target: t.appSetting.key, set: { value: JSON.stringify(ccs) } });
+      done.push(...g.map((x) => x.seatId));
+      const who = g.map((x) => `${lb(x.seatId)}：${x.name}`).join('、');
+      const mails = [main, ...cc].filter(Boolean);
+      await log(db, l.actor, 'vipcard_book', `order:${r.orderId}`, l.k, `劃位 ${who}${g.length > 1 ? '（同行，寄同一封）' : ''}${org ? `（${org}）` : ''}${mails.length ? `，Email ${mails.join('、')}（未寄）` : ''}`, { seatId: h.seatId });
     } catch (e) {
-      throw new BookingError('SEAT_TAKEN', `${done.length ? `已完成 ${done.map(lb).join('、')}；` : ''}${lb(x.seatId)} 沒有成功（${(e as Error).message}），請重新選。`);
+      throw new BookingError('SEAT_TAKEN', `${done.length ? `已完成 ${done.map(lb).join('、')}；` : ''}${g.map((x) => lb(x.seatId)).join('、')} 沒有成功（${(e as Error).message}），請重新選。`);
     }
   }
   return { count: done.length };
