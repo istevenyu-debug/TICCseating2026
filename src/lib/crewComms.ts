@@ -112,3 +112,6 @@ export async function leadComms(db: Db, eventId: number, gates: { id: number; na
   const floors = [...new Set(gates.filter((g) => g.active).map((g) => floorOf(g.name)).filter(Boolean))].sort();
   return { notices, helps, attempts, floors, openHelps: helps.filter((h) => h.status !== 'done').length };
 }
+
+/** 處理台只能開在 2M、3F（我們的 QR 票都在 2、3 樓；4、5 樓只有年代票） */
+export const deskFloorOk = (name: string) => ['2M', '2F', '3F'].includes(floorOf(name));

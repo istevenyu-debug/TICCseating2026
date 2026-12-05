@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 
-type Pos = { id: number; name: string; active: boolean; crewId: number | null; crewName: string; openedAt: string | null; seenAt: string | null; online: boolean; here: number; prac: number; pracAll: number; kinds: string[];
+type Pos = { id: number; name: string; active: boolean; desk?: boolean; deskOk?: boolean; crewId: number | null; crewName: string; openedAt: string | null; seenAt: string | null; online: boolean; here: number; prac: number; pracAll: number; kinds: string[];
   done: string[]; realScans: { at: string; kind: string; label: string; result: string; reason: string }[] };
 type Crew = {
   id: number; name: string; email: string; walkin?: boolean; phone: string; friend: boolean; gateId: number | null; gateName: string;
@@ -174,6 +174,8 @@ export default function CrewLeadApp({ token }: { token: string }) {
                   {[...st.crew.filter((c) => c.gateId === p.id), ...free].map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                 </select>
                 <button className="btn small" disabled={busy} title="現場新人用相機掃" onClick={() => showQr(p.id)}>QR</button>
+                {p.deskOk && <label className="small" style={{ display: 'flex', alignItems: 'center', gap: 2, whiteSpace: 'nowrap' }} title="可看購票人電話、辦沒有 QR 入場">
+                  <input type="checkbox" checked={!!p.desk} disabled={busy} onChange={(e) => act({ action: 'pos.edit', gateId: p.id, desk: e.target.checked }, e.target.checked ? `${p.name} 設為處理台` : `${p.name} 取消處理台`)} />處理台</label>}
               </div>
             ))}
             <form className="row" style={{ marginTop: 10 }} onSubmit={async (e) => {
@@ -185,6 +187,7 @@ export default function CrewLeadApp({ token }: { token: string }) {
               <button className="btn" disabled={busy || !newPos.trim()}>新增</button>
             </form>
             {!editPos && st.positions.some((p) => !p.active) && <p className="small muted">已停用：{st.positions.filter((p) => !p.active).map((p) => p.name).join('、')}</p>}
+            <p className="small muted">「處理台」：只有 2M、3F 的位置可以設。處理台看得到購票人電話，可辦「沒有 QR 入場」（先打電話向購票人確認）。建議每樓開 B 位置與服務台。</p>
             <p className="small muted">「QR」：現場新人用手機<b>相機 App</b> 掃，填姓名手機就拿到這個位置的驗票連結（5 分鐘內、只能用一次）。</p>
             <p className="small muted" style={{ marginBottom: 0 }}>建議一門兩人：A 專門掃 QR，B 處理貴賓券、問題票。換人時，若舊的人已經拿到連結，系統會自動換新連結（舊的立即失效）。</p>
           </div>
@@ -351,7 +354,7 @@ export default function CrewLeadApp({ token }: { token: string }) {
             {!st.attempts.length && <p className="small muted" style={{ margin: 0 }}>{st.practice ? '正式驗票開始後才會記錄（練習的在「練習」分頁）。' : '目前沒有。'}</p>}
             {st.attempts.map((a) => (
               <div key={a.id} className="small" style={{ borderTop: `1px solid ${C.line}`, padding: '6px 0', color: a.result === 'used' ? C.warn : C.bad }}>
-                {tw(a.at)}　{a.gate}　{a.result === 'used' ? '已入場過' : '無效'}　{a.label}
+                {tw(a.at)}　{a.gate}　{a.result === 'used' ? '已入場過' : a.result === 'noqr' ? '沒有 QR 入場' : '無效'}　{a.label}
                 {a.result === 'used' && a.prevAt ? `｜第一次 ${tw(a.prevAt)} ${a.prevGate}` : ''}{a.reason ? `（${a.reason}）` : ''}
               </div>
             ))}

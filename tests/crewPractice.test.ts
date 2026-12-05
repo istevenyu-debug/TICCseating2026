@@ -424,3 +424,42 @@ describe('一次性交接 QR（現場新人）', () => {
     expect(st.crew.find((c) => c.name === '第二位')!.gateId).toBe(gid);
   });
 });
+
+describe('處理台：沒有 QR 入場（12-05）', () => {
+  it('只有 2M／3F 能設處理台；不是處理台搜不到電話、不能沒 QR 入場；處理台要填姓名手機，記到紅色紀錄', async () => {
+    const { searchTickets, listGates } = await import('@/lib/ticket');
+    await saveLead(db, 'admin', { name: '林', email: 'lead@example.com', lineId: '' });
+    const l = await getLead(db);
+    await leadAction(db, l.token, { action: 'pos.add', names: ['3F左-B'] }, BASE);
+    let st = await leadState(db, l.token, BASE);
+    const p4 = st.positions.find((p) => p.name === '4F左-A')!; const p3 = st.positions.find((p) => p.name === '3F左-B')!;
+    expect([p4.deskOk, p3.deskOk]).toEqual([false, true]);
+    expect(await msg(leadAction(db, l.token, { action: 'pos.edit', gateId: p4.id, desk: true }, BASE))).toContain('2M、3F');
+    await leadAction(db, l.token, { action: 'pos.edit', gateId: p3.id, desk: true }, BASE);
+    const t3 = (await listGates(db)).find((g) => g.name === '3F左-B')!.token;
+    expect((await gateInfo(db, t3, after)).desk).toBe(true);
+    // 不是處理台：看得到座位，但沒有序號、電話，不能入場
+    const f4 = await searchTickets(db, tok['4F左-A'], '王大明', after);
+    expect(f4[0]).toMatchObject({ deskOnly: true, serial: '' });
+    expect(f4[0].buyerPhone).toBeUndefined();
+    // 處理台：有購票人電話
+    const f3 = await searchTickets(db, t3, '王大明', after);
+    expect(f3[0]).toMatchObject({ noQr: true, buyer: '購票人 王大明', buyerPhone: '0912345678' });
+    const serial = f3[0].serial;
+    expect(await scan(db, tok['4F左-A'], { serial, noQr: { name: '群友', phone: '0911222333', reason: '購票人電話確認' } }, after)).toMatchObject({ result: 'invalid', reason: expect.stringContaining('處理台') });
+    expect(await scan(db, t3, { serial, noQr: { name: '群友', phone: '0911', reason: '' } }, after)).toMatchObject({ result: 'invalid', reason: expect.stringContaining('手機') });
+    expect(await scan(db, t3, { serial, noQr: { name: '群友', phone: '0911-222-333', reason: '購票人電話確認' } }, after)).toMatchObject({ result: 'ok' });
+    st = await leadState(db, l.token, BASE);
+    expect(st.attempts.find((a) => a.result === 'noqr')).toMatchObject({ gate: '3F左-B', reason: expect.stringContaining('群友 0911222333') });
+    // 搜排號（手上有貴賓券）不受影響、也不顯示電話
+    const bySeat = await searchTickets(db, tok['4F左-A'], '99-1', before);
+    expect(bySeat.every((x) => x.buyerPhone === undefined)).toBe(true);
+    // 改名成 4F：處理台自動關掉
+    await leadAction(db, l.token, { action: 'pos.edit', gateId: p3.id, name: '4F右-B' }, BASE);
+    expect((await leadState(db, l.token, BASE)).positions.find((p) => p.id === p3.id)!.desk).toBe(false);
+    // 練習時大家都能練 3-2
+    const pr = await searchTickets(db, tok['4F左-A'], '練習生', before);
+    expect(pr[0]).toMatchObject({ noQr: true, serial: 'P-0032' });
+    expect(await scan(db, tok['4F左-A'], { serial: 'P-0032', noQr: { name: '測試', phone: '0911222333', reason: '購票人電話確認' } }, before)).toMatchObject({ result: 'ok', pItem: '3-2' });
+  });
+});

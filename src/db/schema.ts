@@ -262,6 +262,7 @@ export const gate = pgTable('gate', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   openedAt: timestamp('opened_at', { withTimezone: true }), // 第一次有人打開這條連結（換新連結時清空）
   seenAt: timestamp('seen_at', { withTimezone: true }), // 最近一次連線（驗票頁每 20 秒回報）
+  desk: boolean('desk').notNull().default(false), // 處理台（12-05）：2M／3F 才能開；可看購票人電話、沒 QR 入場
 }, (t) => ({ token: uniqueIndex('gate_token_idx').on(t.token) }));
 
 /** 入場紀錄：每張票（序號）只能一筆 */

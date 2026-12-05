@@ -21,6 +21,11 @@ async function ev0(db: Db) {
 }
 const twDate = (d: Date, o: Intl.DateTimeFormatOptions) => d.toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false, ...o });
 
+/** 12-05 使用者：不再請負責人重寄 QR（收信的多半是群主，不是持票人）；當天由 2、3 樓處理台打電話跟購票人確認 */
+export const NOQR_LINE = '若當天找不到 QR code，請告訴驗票人員購票人（群主）的姓名或手機，我們會先打電話向購票人確認後協助入場。';
+/** 舊版內容裡「請按按鈕、負責人重寄」那一行換成新說法 */
+export const fixNoQr = (text: string) => text.replace(/找不到我們寄給您的 QR code？[^\n]*/g, NOQR_LINE);
+
 export function defaultText(showAt: Date) {
   const when = twDate(showAt, { year: 'numeric', month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit' });
   return [
@@ -28,7 +33,7 @@ export function defaultText(showAt: Date) {
     '地點：台北國際會議中心 大會堂（台北市信義路五段 1 號）',
     '入場請出示入場 QR code（手機畫面或印出來的都可以），每個 QR code 只能入場一次。',
     '持「年代售票」票券的朋友：入場時請打開年代售票 APP 出示 QR code。',
-    '找不到我們寄給您的 QR code？請按下方按鈕告訴我們，負責人會重新寄給您。',
+    NOQR_LINE,
   ].join('\n');
 }
 
@@ -94,7 +99,7 @@ export async function testReminder(db: Db, actor: string, to: string, base: stri
   if (!EMAIL.test(e)) throw new BookingError('INVALID', 'Email 格式不對');
   const ev = await ev0(db);
   const cfg = await getReminder(db);
-  await db.insert(t.notification).values({ channel: 'email', template: 'show_reminder', recipient: e, content: content(ev.name, '（試寄）', cfg.text, `${base.replace(/\/$/, '')}/vr/test?r=1`) });
+  await db.insert(t.notification).values({ channel: 'email', template: 'show_reminder', recipient: e, content: content(ev.name, '（試寄）', fixNoQr(cfg.text), '') });
   await db.insert(t.auditLog).values({ actor, action: 'reminder_test', target: KEY, detail: JSON.stringify({ to: e }) });
   return { to: e };
 }
@@ -112,8 +117,9 @@ export async function tickReminder(db: Db, base: string, now = new Date()) {
   const ev = await ev0(db);
   const { orders, heads } = await reminderRecipients(db);
   const rows: (typeof t.notification.$inferInsert)[] = [];
-  for (const o of orders) rows.push({ orderId: o.orderId, channel: 'email', template: 'show_reminder', recipient: o.email, content: content(ev.name, o.name, cfg.text, `${await receiptUrl(db, o.orderId, base)}?r=1`) });
-  for (const h of heads) rows.push({ channel: 'email', template: 'show_reminder', recipient: h.email, content: content(ev.name, h.name, cfg.text.replace(/\n?找不到我們寄給您的 QR code？[^\n]*/, ''), '') });
+  // 12-05：不再附「找不到 QR」按鈕；訂單與揪團負責人都用同一段文字
+  for (const o of orders) rows.push({ orderId: o.orderId, channel: 'email', template: 'show_reminder', recipient: o.email, content: content(ev.name, o.name, fixNoQr(cfg.text), '') });
+  for (const h of heads) rows.push({ channel: 'email', template: 'show_reminder', recipient: h.email, content: content(ev.name, h.name, fixNoQr(cfg.text), '') });
   for (let i = 0; i < rows.length; i += 200) await db.insert(t.notification).values(rows.slice(i, i + 200));
   await put(db, { ...fired, count: rows.length });
   await db.insert(t.auditLog).values({ actor: '系統', action: 'reminder_fire', target: KEY, detail: JSON.stringify({ count: rows.length }) });

@@ -12,7 +12,7 @@ import * as t from '@/db/schema';
 import { BookingError } from './booking';
 import { createGates } from './ticket';
 import { PRACTICE_ITEMS, liveAt } from './practice';
-import { deleteNotice, leadComms, postNotice, setHelpStatus } from './crewComms';
+import { deleteNotice, deskFloorOk, leadComms, postNotice, setHelpStatus } from './crewComms';
 import { isValidEmail } from './validation';
 
 const LEAD_KEY = 'crew.lead';
@@ -229,7 +229,7 @@ export async function leadState(db: Db, token: string, auth: CrewAuth, base: str
     const c = crew.find((x) => x.gateId === g.id);
     const p = prac.find((x) => x.g === g.id);
     return {
-      id: g.id, name: g.name, active: g.active, crewId: c?.id ?? null, crewName: c?.name ?? '',
+      id: g.id, name: g.name, active: g.active, desk: g.desk && deskFloorOk(g.name), deskOk: deskFloorOk(g.name), crewId: c?.id ?? null, crewName: c?.name ?? '',
       openedAt: g.openedAt?.toISOString() ?? null, seenAt: g.seenAt?.toISOString() ?? null,
       online: !!g.seenAt && now.getTime() - g.seenAt.getTime() < ONLINE_MS,
       here: real.find((x) => x.g === g.id)?.n ?? 0, prac: p?.n ?? 0, pracAll: p?.all ?? 0, kinds: (p?.kinds ?? []).filter(Boolean),
@@ -290,7 +290,7 @@ async function renewIfSent(db: Db, actor: string, gateId: number, prev: typeof t
 export type LeadAction =
   | { action: 'pos.add'; names: string[] }
   | { action: 'pos.renew'; gateId: number }
-  | { action: 'pos.edit'; gateId: number; name?: string; active?: boolean }
+  | { action: 'pos.edit'; gateId: number; name?: string; active?: boolean; desk?: boolean }
   | { action: 'pos.delete'; gateId: number }
   | { action: 'assign'; gateId: number; crewId: number | null }
   | { action: 'mail.preview' }
@@ -344,6 +344,11 @@ export async function leadAction(db: Db, token: string, auth: CrewAuth, a: LeadA
         set.name = name;
       }
       if (a.active !== undefined) set.active = a.active;
+      if (a.desk !== undefined) {
+        if (a.desk && !deskFloorOk(set.name ?? g.name)) throw new BookingError('INVALID', '處理台只能設在 2M、3F 的位置（位置名稱用 2M 或 3F 開頭）。');
+        set.desk = a.desk;
+      }
+      if (set.name && !deskFloorOk(set.name)) set.desk = false; // 改名成 4F／5F：自動關掉處理台
       await db.update(t.gate).set(set).where(eq(t.gate.id, g.id));
       await db.insert(t.auditLog).values({ actor, action: 'gate_update', target: `gate:${g.id}`, detail: JSON.stringify({ from: g.name, ...a }) });
       return { ok: true };

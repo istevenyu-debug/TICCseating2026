@@ -88,12 +88,13 @@ describe('尊榮／感恩付費票卡（12-02）', () => {
     expect(await tickReminder(db, BASE, new Date('2026-12-08T07:01:00+08:00'))).toBe(0);
     const ns = await db.select().from(t.notification).where(eq(t.notification.template, 'show_reminder'));
     const mine = ns.find((n) => n.orderId === a)!;
-    expect(mine.content).toContain(`/vr/${a}-`);
-    expect(mine.content).toContain('?r=1');
+    // 12-05c：不再有「找不到 QR」按鈕，改成請驗票人員打電話給購票人
+    expect(mine.content).not.toContain('/vr/');
+    expect(mine.content).toContain('先打電話向購票人確認');
     const head = ns.find((n) => n.recipient === 'head@x.com')!;
     expect(head.content).not.toContain('回覆：');
     const { html } = reminderMail(mine.content);
-    expect(html).toContain('回覆：找得到／找不到 QR');
+    expect(html).not.toContain('回覆：');
     expect(html).toContain('不含入場 QR code');
     expect(await msg(saveReminder(db, '網管', { text: '改' }))).toContain('已在');
   });

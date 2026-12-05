@@ -17,6 +17,7 @@ export async function GET(req: Request, { params }: { params: { token: string } 
 }
 
 const body = z.object({ qr: z.string().max(200).optional(), serial: z.string().max(40).optional(), paper: z.number().int().min(-1).max(100000).optional(), resetPractice: z.literal(true).optional(),
+  noQr: z.object({ name: z.string().max(40), phone: z.string().max(30), reason: z.string().max(60) }).optional(),
   noticeRead: z.number().int().positive().optional(),
   help: z.object({ kind: z.string().refine((k) => k in HELP_KINDS), text: z.string().max(200).optional(), ticket: z.record(z.string().max(80)).optional() }).optional(),
 });

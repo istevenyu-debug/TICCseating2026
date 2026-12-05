@@ -56,7 +56,7 @@ export const PRACTICE_ITEMS: PracticeItem[] = [
   { id: '2-3', page: 2, title: '已取消的票', qr: 'TICCPRAC|2-3', see: '紅色：此訂單已取消', todo: '「麻煩您到旁邊，我們幫您查」→ 交給 B', tone: 'bad', note: '正確！已取消的票：請到旁邊交給 B' },
   { id: '2-4', page: 2, title: '年代轉贈還沒接收', qr: 'TICCPRAC|2-4', see: '紅色：轉贈尚未接收', todo: '請對方在年代 App 按「接收票券」，再掃一次', tone: 'bad', note: '正確！請對方在年代 App 按接收，再掃一次' },
   { id: '3-1', page: 3, title: 'QR 掃不到（太小、模糊、螢幕裂）', qr: 'TICCPRAC|3-1', tiny: true, serial: 'P-0031', see: '掃不到', todo: '在「手動輸入序號」框（搜尋框下面）打 P-0031 → 按「入場」', tone: 'ok', note: '正確！掃不到就打 QR 下面的序號' },
-  { id: '3-2', page: 3, title: '沒帶票、手機沒電', card: 'no-ticket', search: PRACTICE_NAME, serial: 'P-0032', see: '搜尋框打「練習生」→ 找到 2 樓 第 8 排 1 號', todo: '核對姓名 → 按「入場」→ 戴手環', tone: 'ok', note: '正確！沒帶票就搜尋姓名或手機' },
+  { id: '3-2', page: 3, title: '沒帶票（我們的票）', card: 'no-ticket', search: PRACTICE_NAME, serial: 'P-0032', see: '搜尋框打「練習生」→ 找到 2 樓 第 8 排 1 號，旁邊有購票人電話', todo: '打電話向購票人確認 → 勾「已確認」、填入場者姓名手機 →「確認入場」（正式時只有 2、3 樓處理台能做）', tone: 'ok', note: '正確！沒帶 QR：先打電話向購票人確認，再填入場者姓名手機' },
   { id: '3-3', page: 3, title: '要幫忙：求助負責人', card: 'help', see: '驗票頁下方「求助負責人」', todo: '按「求助負責人」→「需要支援」，看到「已送給負責人」', tone: 'ok', note: '' },
   { id: '3-4', page: 3, title: '收到公告', card: 'notice', see: '驗票頁上方出現黃色公告（開會時負責人會發一則）', todo: '看完按「知道了」', tone: 'ok', note: '' },
 ];

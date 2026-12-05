@@ -54,6 +54,7 @@ export async function importAll(db: Db, b: BackupFile) {
         .map((r) => (tb === 'orders' && r.vip_cat == null ? { ...r, vip_cat: '' } : r)) // 舊備份沒有招待類別
         .map((r) => (tb === 'orders' && r.vip_org == null ? { ...r, vip_org: '' } : r)) // 舊備份沒有單位
         .map((r) => (tb === 'checkin' && r.raw == null ? { ...r, raw: '' } : r)) // 11-30 起存 QR 原文
+        .map((r) => (tb === 'gate' && r.desk == null ? { ...r, desk: false } : r)) // 12-05 處理台
         .map((r) => (tb === 'checkin_practice' && r.item == null ? { ...r, item: '', label: r.label ?? '' } : r)); // 11-29e 起練習題號
       for (let i = 0; i < rows.length; i += 500) {
         const chunk = JSON.stringify(rows.slice(i, i + 500));

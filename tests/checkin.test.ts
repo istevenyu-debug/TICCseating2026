@@ -65,7 +65,8 @@ describe('QR 入場', () => {
 
   it('手動輸入序號與搜尋姓名', async () => {
     const found = await searchTickets(db, tok['左1'], '王大明');
-    expect(found.map((x) => x.serial)).toEqual(['T1-00001-01', 'T1-00001-02']);
+    // 12-05c：搜姓名＝沒帶 QR；不是處理台看不到序號
+    expect(found.map((x) => [x.serial, x.deskOnly])).toEqual([['', true], ['', true]]);
     expect(await scan(db, tok['左1'], { serial: 't1-00001-02' })).toMatchObject({ result: 'ok', manual: true });
     expect((await searchTickets(db, tok['左1'], '王大明'))[1].entered).not.toBeNull();
   });

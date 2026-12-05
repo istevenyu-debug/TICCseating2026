@@ -12,7 +12,7 @@ import { ticketData } from './admin';
 
 import { qrSecret, readQr } from './qr';
 import { findGiftTicket, giftCheckRows, giftPaperSerial, isGiftPaperSerial, isGiftSerial } from './joinGift';
-import { gateComms } from './crewComms';
+import { deskFloorOk, floorOf, gateComms } from './crewComms';
 import { PRACTICE_ITEMS, PRACTICE_NAME, PRACTICE_SEAT, type PracticeId, isPracticeQr, isPracticeSerial, liveAt, practiceHere, practiceIdOf, resetPracticeGate } from './practice';
 import { ERA_SEAT, eraQrNote, eraSerial, parseEraQr } from './eraQr';
 import { isSafeMode } from './safeMode';
@@ -105,7 +105,7 @@ export async function gateInfo(db: Db, token: string, now = new Date()) {
   const g = await gateByToken(db, token);
   await touchGate(db, g.id, now);
   const [ev] = await db.select().from(t.event).where(eq(t.event.id, g.eventId));
-  return { gate: g.name, event: ev.name, showAt: ev.showAt.toISOString(), safeMode: isSafeMode(), ...(await counts(db, ev.id, g.id, now)), ...(await gateComms(db, g)) };
+  return { gate: g.name, desk: isDesk(g), floor: floorOf(g.name), event: ev.name, showAt: ev.showAt.toISOString(), safeMode: isSafeMode(), ...(await counts(db, ev.id, g.id, now)), ...(await gateComms(db, g)) };
 }
 
 /** 練習單的題目：pItem＝題號、pNote＝做對時的說明 */
@@ -121,7 +121,11 @@ const pad3 = (n: number) => String(n).padStart(3, '0');
  * 掃描、手動輸入序號，或紙本贈席入場（paper＝劃位序；-1＝練習座位）。
  * 正式驗票時間（預設演出當天 17:00）以前一律只記「練習」，不會讓票變成已入場。
  */
-export async function scan(db: Db, token: string, input: { qr?: string; serial?: string; paper?: number }, now = new Date()): Promise<ScanResult & Counts> {
+/** 處理台（12-05）：2M／3F 的位置、負責人打開開關 → 看得到購票人電話、可辦「沒有 QR 入場」 */
+const isDesk = (g: { name: string; desk: boolean }) => g.desk && deskFloorOk(g.name);
+export type NoQr = { name: string; phone: string; reason: string };
+
+export async function scan(db: Db, token: string, input: { qr?: string; serial?: string; paper?: number; noQr?: NoQr }, now = new Date()): Promise<ScanResult & Counts> {
   const g = await gateByToken(db, token);
   await touchGate(db, g.id, now);
   const practice = now < (await liveAt(db));
@@ -131,6 +135,10 @@ export async function scan(db: Db, token: string, input: { qr?: string; serial?:
   let item = ''; // 練習單題號
   let label = ''; // 給負責人看：座位、持票人
   const done = async (r: ScanResult) => {
+    // 沒有 QR 入場（處理台、群主電話確認）：正式時記一筆給負責人看
+    if (input.noQr && r.result === 'ok' && !practice) {
+      await db.insert(t.checkinAttempt).values({ eventId: g.eventId, gateId: g.id, serial: r.serial, result: 'noqr', reason: `${input.noQr.name} ${input.noQr.phone}・${input.noQr.reason}`, label: `${r.label}・${r.holderName}`, raw: '', manual: true, at: now });
+    }
     // 練習時無效的掃描也記下來（看年代紙本格式、志工練了什麼）
     if (practice && r.result === 'invalid') {
       await db.insert(t.checkinPractice).values({ eventId: g.eventId, gateId: g.id, key: null, kind, item, label: label || raw, result: 'invalid', reason: r.reason, raw, manual, at: now });
@@ -167,6 +175,15 @@ export async function scan(db: Db, token: string, input: { qr?: string; serial?:
     return { fresh: false, at: prev.at.toISOString(), gate: `${g.name}（練習）`, raw: prev.raw };
   };
 
+  // 沒有 QR 入場：只有 2、3 樓處理台可以（練習時大家都可以練），要填持票人姓名、電話
+  if (input.noQr) {
+    kind = '沒有 QR 入場';
+    if (!practice && !isDesk(g)) return done({ result: 'invalid', reason: '沒有 QR 入場只能由 2 樓、3 樓的處理台辦理（要先打電話向購票人確認）。' });
+    const ph = String(input.noQr.phone ?? '').replace(/\D/g, '');
+    if (!String(input.noQr.name ?? '').trim() || ph.length < 8) return done({ result: 'invalid', reason: '請填入場者的姓名和手機。' });
+    input = { ...input, noQr: { name: String(input.noQr.name).trim().slice(0, 40), phone: ph.slice(0, 15), reason: String(input.noQr.reason ?? '').trim().slice(0, 60) || '購票人電話確認' } };
+    label = `沒有 QR：${input.noQr!.name} ${input.noQr!.phone}`;
+  }
   // 練習單上的練習票：正式時間後一律無效
   if ((input.qr && isPracticeQr(input.qr)) || (input.serial && isPracticeSerial(input.serial)) || input.paper === -1) {
     kind = '練習單';
@@ -303,7 +320,9 @@ export async function resetPractice(db: Db, token: string, now = new Date()) {
 }
 
 /** 驗票頁搜尋結果：paper＝紙本贈席（劃位序，-1 是練習座位），按「紙本入場」 */
-export type Found = { serial: string; label: string; holderName: string; holderId4: string; entered: string | null; paper?: number; note?: string };
+export type Found = { serial: string; label: string; holderName: string; holderId4: string; entered: string | null; paper?: number; note?: string;
+  /** 沒有 QR 入場（處理台）：購票人／群主與電話 */ buyer?: string; buyerPhone?: string; noQr?: true;
+  /** 不是處理台：看得到但不能入場 */ deskOnly?: true };
 
 /** 「18-3」「18排3號」「18 3」→ 排、號 */
 export function parseSeatQuery(q: string) {
@@ -325,8 +344,9 @@ export async function searchTickets(db: Db, token: string, q: string, now = new 
     ? rows.filter((x) => Number(x.rowNo) === seatQ.row && parseInt(String(x.seatNo), 10) === seatQ.seat)
     : rows.filter((x) => x.holderName.includes(k) || x.group.includes(k) || x.headName.includes(k)
       || (kd.length >= 3 && x.headPhone.includes(kd)) || (x.serial && x.serial.includes(k.toUpperCase()))).slice(0, 20);
+  const desk = isDesk(g);
   const giftOut: Found[] = gifts.map((x) => (x.serial
-    ? { serial: x.serial, label: `三樓 ${x.label}`, holderName: x.holderName, holderId4: x.group, entered: null }
+    ? { serial: x.serial, label: `三樓 ${x.label}`, holderName: x.holderName, holderId4: x.group, entered: null, buyer: `群主 ${x.headName}`, buyerPhone: x.headPhone }
     : { serial: giftPaperSerial(x.no), label: `三樓 ${x.label}`, holderName: x.group, holderId4: x.holderName, entered: null, paper: x.no, note: x.paper === '尚未選擇' ? '紙本贈席（未選取票方式）' : '紙本贈席・貴賓券' }));
   const giftSerials = giftOut.map((x) => x.serial);
   const giftUsed = giftSerials.length
@@ -348,10 +368,11 @@ export async function searchTickets(db: Db, token: string, q: string, now = new 
     if (practice && seatQ.row === PRACTICE_SEAT.row && seatQ.seat === PRACTICE_SEAT.seat) {
       giftOut.unshift({ serial: 'JGP-PRAC', label: PRACTICE_SEAT.label, holderName: PRACTICE_SEAT.group, holderId4: '', entered: null, paper: -1, note: '紙本贈席・貴賓券（練習）' });
     }
-    return giftOut;
+    // 搜排號＝手上有票（貴賓券）：照舊入場，不顯示購票人電話
+    return giftOut.map(({ buyer: _b, buyerPhone: _p, ...f }) => f);
   }
   if (practice && PRACTICE_NAME.includes(k)) {
-    giftOut.unshift({ serial: 'P-0032', label: '2 樓 第 8 排 1 號（練習）', holderName: PRACTICE_NAME, holderId4: '', entered: null, note: '練習 3-2：核對姓名後按「入場」' });
+    giftOut.unshift({ serial: 'P-0032', label: '2 樓 第 8 排 1 號（練習）', holderName: PRACTICE_NAME, holderId4: '', entered: null, buyer: '購票人 練習群主', buyerPhone: '0900000000', note: '練習 3-2：先打電話向購票人確認，再填入場者姓名電話' });
   }
   const hit = await db.selectDistinct({ id: t.orders.id }).from(t.orders)
     .innerJoin(t.orderSeat, eq(t.orderSeat.orderId, t.orders.id))
@@ -359,10 +380,20 @@ export async function searchTickets(db: Db, token: string, q: string, now = new 
       ilike(t.orders.orderNo, `%${k}%`), ilike(t.orders.buyerName, `%${k}%`), ilike(t.orders.buyerPhone, `%${k.replace(/\D/g, '') || k}%`),
       ilike(t.orderSeat.holderName, `%${k}%`),
     ))).limit(10);
-  if (!hit.length) return giftOut;
+  const lockNoQr = (list: Found[]) => list.map((f) => {
+    // 搜姓名、手機找到的我們的票（有 QR 的那種）＝沒帶 QR：處理台才能入場；不是處理台的看不到序號與電話
+    if (f.paper !== undefined || !f.buyer) return f;
+    if (desk || (practice && f.serial === 'P-0032')) return { ...f, noQr: true as const };
+    return { ...f, serial: '', buyer: undefined, buyerPhone: undefined, deskOnly: true as const };
+  });
+  if (!hit.length) return lockNoQr(giftOut);
   const { tickets } = await ticketData(db, hit.map((h) => h.id));
+  const buyers = await db.select({ id: t.orders.id, name: t.orders.buyerName, phone: t.orders.buyerPhone }).from(t.orders).where(inArray(t.orders.id, hit.map((h) => h.id)));
   const used = practice ? [] : await db.select().from(t.checkin).where(and(eq(t.checkin.eventId, g.eventId), inArray(t.checkin.serial, tickets.map((x) => x.serial))));
-  return [...tickets.slice(0, 30).map((x) => ({ serial: x.serial, label: x.label, holderName: x.holderName, holderId4: x.holderId4, entered: used.find((u) => u.serial === x.serial)?.at.toISOString() ?? null })), ...giftOut];
+  return lockNoQr([...tickets.slice(0, 30).map((x) => {
+    const b = buyers.find((o) => o.id === x.orderId);
+    return { serial: x.serial, label: x.label, holderName: x.holderName, holderId4: x.holderId4, entered: used.find((u) => u.serial === x.serial)?.at.toISOString() ?? null, buyer: `購票人 ${b?.name ?? ''}`, buyerPhone: b?.phone ?? '' };
+  }), ...giftOut]);
 }
 
 /* ---------- 後台 ---------- */

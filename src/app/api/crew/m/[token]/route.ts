@@ -32,7 +32,7 @@ const body = z.discriminatedUnion('action', [
   z.object({ action: z.literal('verify'), otp: z.string().max(10) }),
   z.object({ action: z.literal('pos.add'), names: z.array(z.string().max(20)).min(1).max(20) }),
   z.object({ action: z.literal('pos.renew'), gateId: id }),
-  z.object({ action: z.literal('pos.edit'), gateId: id, name: z.string().max(20).optional(), active: z.boolean().optional() }),
+  z.object({ action: z.literal('pos.edit'), gateId: id, name: z.string().max(20).optional(), active: z.boolean().optional(), desk: z.boolean().optional() }),
   z.object({ action: z.literal('pos.delete'), gateId: id }),
   z.object({ action: z.literal('pos.handoff'), gateId: id }),
   z.object({ action: z.literal('notice.post'), text: z.string().max(300), target: z.string().max(20) }),

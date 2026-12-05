@@ -1,0 +1,1 @@
+ALTER TABLE "gate" ADD COLUMN "desk" boolean DEFAULT false NOT NULL;

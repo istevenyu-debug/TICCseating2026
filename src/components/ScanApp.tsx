@@ -5,13 +5,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 type Cnt = { total: number; entered: number; here: number; era: number; practice?: boolean; liveAt?: string; prac?: number };
 type Notice = { id: number; text: string; by: string; at: string; read: boolean };
 type MyHelp = { id: number; kind: string; label: string; text: string; status: string; at: string };
-type Info = Cnt & { gate: string; event: string; showAt: string; safeMode?: boolean; notices?: Notice[]; helps?: MyHelp[] };
+type Info = Cnt & { gate: string; desk?: boolean; floor?: string; event: string; showAt: string; safeMode?: boolean; notices?: Notice[]; helps?: MyHelp[] };
 const HELP_OPTS: [string, string][] = [['dispute', '有糾紛／已入場過'], ['support', '需要支援'], ['wristband', '手環不夠'], ['battery', '手機快沒電'], ['other', '其他']];
 type Ok = { result: 'ok'; serial: string; label: string; code: string; zoneName: string; side: string; holderName: string; holderId4: string; orderNo: string; manual: boolean; isEra?: true; eraPaper?: true; giftPaper?: true };
 type Used = { result: 'used'; serial: string; label: string; holderName: string; at: string; gate: string; isEra?: true };
 type Bad = { result: 'invalid'; reason: string };
 type Res = (Ok | Used | Bad) & Cnt & { pItem?: string; pNote?: string; qrNote?: string; prevQrNote?: string };
-type Found = { serial: string; label: string; holderName: string; holderId4: string; entered: string | null; paper?: number; note?: string };
+type Found = { serial: string; label: string; holderName: string; holderId4: string; entered: string | null; paper?: number; note?: string; buyer?: string; buyerPhone?: string; noQr?: true; deskOnly?: true };
 const when = (iso: string) => new Date(iso).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
 
 const hhmm = (iso: string) => new Date(iso).toLocaleTimeString('zh-TW', { timeZone: 'Asia/Taipei', hour: '2-digit', minute: '2-digit', hour12: false });
@@ -50,6 +50,7 @@ export default function ScanApp({ token }: { token: string }) {
   const [serial, setSerial] = useState('');
   const [q, setQ] = useState('');
   const [found, setFound] = useState<Found[] | null>(null);
+  const [nq, setNq] = useState<{ serial: string; name: string; phone: string; ok: boolean } | null>(null);
   const video = useRef<HTMLVideoElement>(null);
   const canvas = useRef<HTMLCanvasElement | null>(null);
   const stream = useRef<MediaStream | null>(null);
@@ -81,7 +82,7 @@ export default function ScanApp({ token }: { token: string }) {
   };
   useEffect(() => { load(); const i = setInterval(load, 20_000); return () => clearInterval(i); }, [load]);
 
-  const submit = useCallback(async (body: { qr?: string; serial?: string; paper?: number }) => {
+  const submit = useCallback(async (body: { qr?: string; serial?: string; paper?: number; noQr?: { name: string; phone: string; reason: string } }) => {
     if (busy.current) return;
     const bad = (reason: string) => { setRes({ result: 'invalid', reason, total: info?.total ?? 0, entered: info?.entered ?? 0, here: info?.here ?? 0, era: info?.era ?? 0, practice: info?.practice }); beep(false); hold.current = Date.now() + 3500; };
     busy.current = true;
@@ -252,15 +253,37 @@ export default function ScanApp({ token }: { token: string }) {
         {found && (
           <div className="scan-found">
             {found.length ? found.map((f, i) => (
-              <div key={`${f.serial}|${f.label}|${i}`} className="scan-item">
-                <span><b>{f.label}</b>　{f.holderName}{f.holderId4 ? `（${f.holderId4}）` : ''}<br /><span className="scan-sub">{f.note ?? f.serial}</span></span>
+              <div key={`${f.serial}|${f.label}|${i}`} className="scan-item" style={{ flexWrap: 'wrap' }}>
+                <span><b>{f.label}</b>　{f.holderName}{f.holderId4 ? `（${f.holderId4}）` : ''}<br />
+                  <span className="scan-sub">{f.note ?? (f.deskOnly ? (['2M', '2F', '3F'].includes(info.floor ?? '') ? '沒帶 QR：請交給本樓處理台' : '沒帶 QR：我們的票請到 2 樓或 3 樓處理台') : f.serial)}</span>
+                  {f.noQr && f.buyer && <><br /><span className="scan-sub">{f.buyer}{f.buyerPhone && <>　<a href={`tel:${f.buyerPhone}`}>打電話 {f.buyerPhone}</a></>}</span></>}
+                </span>
                 {f.entered ? <span className="scan-sub">已入場 {hhmm(f.entered)}</span>
                   : f.paper !== undefined ? <button className="scan-btn small" onClick={async () => { await submit({ paper: f.paper }); setFound(null); setQ(''); }}>紙本入場</button>
+                  : f.deskOnly ? null
+                  : f.noQr ? <button className="scan-btn small" onClick={() => setNq({ serial: f.serial, name: '', phone: '', ok: false })}>沒 QR 入場</button>
                   : <button className="scan-btn small" onClick={async () => { await submit({ serial: f.serial }); setFound(null); setQ(''); }}>入場</button>}
+                {nq && nq.serial === f.serial && (
+                  <div style={{ width: '100%', marginTop: 8, background: '#fff8e1', borderRadius: 8, padding: 10 }}>
+                    <div style={{ fontSize: 14, marginBottom: 6 }}>① 先打電話給{f.buyer?.replace(/^(購票人|群主) /, '') || '購票人'}，確認這位是他的群友、可以用這一席。</div>
+                    <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 14 }}><input type="checkbox" checked={nq.ok} onChange={(e) => setNq({ ...nq, ok: e.target.checked })} />購票人已在電話中確認</label>
+                    <div className="scan-row" style={{ marginTop: 6 }}>
+                      <input value={nq.name} onChange={(e) => setNq({ ...nq, name: e.target.value })} placeholder="入場者姓名" aria-label="入場者姓名" />
+                      <input value={nq.phone} onChange={(e) => setNq({ ...nq, phone: e.target.value })} placeholder="入場者手機" inputMode="tel" aria-label="入場者手機" />
+                    </div>
+                    <div className="scan-row" style={{ marginTop: 6 }}>
+                      <button className="scan-btn small" disabled={!nq.ok || !nq.name.trim() || nq.phone.replace(/\D/g, '').length < 8}
+                        onClick={async () => { await submit({ serial: f.serial, noQr: { name: nq.name, phone: nq.phone, reason: '購票人電話確認' } }); setNq(null); setFound(null); setQ(''); }}>確認入場</button>
+                      <button className="scan-btn small ghost" onClick={() => setNq(null)}>取消</button>
+                    </div>
+                    <div className="scan-sub" style={{ marginTop: 4 }}>聯絡不到或購票人說不是：不要用這一席，請樓層協調安排安置席。</div>
+                  </div>
+                )}
               </div>
             )) : <div className="scan-sub">{/^\s*\d{1,2}\s*[-排\s]\s*\d{1,3}/.test(q) ? '這個座位不是紙本贈席：若是年代票，請直接掃 QR' : '查無資料'}</div>}
           </div>
         )}
+        <p className="scan-sub" style={{ margin: '4px 0' }}>{info.desk ? '你是處理台：沒帶 QR 的我們的票，搜購票人（群主）姓名或手機，先打電話確認。' : '沒帶 QR 的我們的票：請交給 2 樓、3 樓處理台。年代票請打開年代售票 App。'}</p>
         <form onSubmit={(e) => { e.preventDefault(); if (serial.trim()) { submit({ serial: serial.trim() }); setSerial(''); } }} className="scan-row">
           <input value={serial} onChange={(e) => setSerial(e.target.value.toUpperCase())} placeholder="手動輸入序號，例 T1-00001-01" aria-label="手動輸入序號" autoCapitalize="characters" />
           <button className="scan-btn small" disabled={!serial.trim()}>入場</button>
