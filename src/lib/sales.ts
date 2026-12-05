@@ -7,7 +7,7 @@ import { z } from 'zod';
 import type { Db } from '@/db/client';
 import * as t from '@/db/schema';
 import { BookingError } from './booking';
-import { eraSales } from './joinQueue';
+import { eraSales, isSideEra, sideSeatIds } from './joinQueue';
 import { loadCombos } from './booking';
 import { stock2MDetail } from './cardLink';
 import { blankName } from './vipCard';
@@ -182,8 +182,10 @@ export async function salesOverview(db: Db, now = new Date()) {
   const twoM = { zones, total: sum('total'), sold: sum('sold'), pending: sum('pending'), reserved: sum('reserved'), free: sum('free') };
 
   /* 年代：逐張票，依樓層、票價 */
-  const tkAll = await db.select({ floor: t.joinEraTicket.floor, row: t.joinEraTicket.rowNo, price: t.joinEraTicket.price, status: t.joinEraTicket.status, soldAt: t.joinEraTicket.soldAt, at: t.joinEraTicket.updatedAt })
-    .from(t.joinEraTicket).where(eq(t.joinEraTicket.eventId, ev.id));
+  const side = await sideSeatIds(db);
+  // 三樓兩側是我們的座位：年代名單裡的那些（貴賓券、0 元）不算年代（12-05，不然 3F 小字、每日年代售出、應入場會重複）
+  const tkAll = (await db.select({ floor: t.joinEraTicket.floor, row: t.joinEraTicket.rowNo, seat: t.joinEraTicket.seatNo, price: t.joinEraTicket.price, status: t.joinEraTicket.status, soldAt: t.joinEraTicket.soldAt, at: t.joinEraTicket.updatedAt })
+    .from(t.joinEraTicket).where(eq(t.joinEraTicket.eventId, ev.id))).filter((x) => !isSideEra(side, x));
   const tk = tkAll;
   const caps = await getCaps(db);
   const fmap = new Map<string, Map<number, { sold: number; refunded: number }>>();

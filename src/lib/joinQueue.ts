@@ -398,6 +398,21 @@ export async function eraSales(db: Db | Tx, eventId: number) {
   return { sold, cap: capSeats.length, left: Math.max(0, capSeats.length - sold), at };
 }
 
+/**
+ * 三樓兩側（左2、右2）的座位 id（排-號）。年代把這些位置的實體票（貴賓券、0 元）也開給我們，
+ * 所以年代名單裡會有；但這些是「我們的」座位（揪團贈席、公益、網紅、現金…），年代那邊不要再算一次（12-05）。
+ */
+export async function sideSeatIds(db: Db | Tx) {
+  const rows = await db.select({ id: t.venueSeat.id }).from(t.venueSeat).where(and(eq(t.venueSeat.floor, '3F'), inArray(t.venueSeat.block, ['L2', 'R2'])));
+  return new Set(rows.map((r) => r.id));
+}
+/** 這張年代票是不是三樓兩側（我們的座位） */
+export function isSideEra(side: Set<string>, x: { floor: string; row: string; seat: string }) {
+  if (!/(^|\D)3(\D|$)|三樓/.test(x.floor)) return false;
+  const n = (s: string) => (s.match(/\d+/) ?? [''])[0];
+  return !!n(x.row) && !!n(x.seat) && side.has(`${+n(x.row)}-${+n(x.seat)}`);
+}
+
 /** 年代售出明細裡三樓已售的座位 id（排-號，例 13-33），給三樓座位圖標示 */
 export async function eraSoldSeats(db: Db | Tx, eventId: number) {
   const rows = await db.select({ floor: t.joinEraTicket.floor, row: t.joinEraTicket.rowNo, seat: t.joinEraTicket.seatNo }).from(t.joinEraTicket)

@@ -104,3 +104,29 @@ describe('全場銷售總覽（依 TICC 座位圖）', () => {
     expect([s.expected.ours, s.expected.gear, s.expected.noname]).toEqual([5, 2, 2]);
   });
 });
+
+describe('三樓兩側的年代貴賓券不算年代（12-05）', () => {
+  it('年代名單裡三樓兩側（0 元貴賓券）不算進年代：銷售總表年代統計、應入場、驗票看板年代框都不重複', async () => {
+    const db = await createPgliteDb();
+    await seedVenue(db);
+    const ev = await createEvent(db, { name: '萬變中', showAt: new Date('2026-12-09T19:30:00+08:00'), vipInstalled: false, holdMinutes: 60 });
+    await ensureFloor3(db);
+    await presetFloor3(db, '網管', 'side');
+    await presetFloor3(db, '網管', 'middle');
+    const side = (await db.select({ id: t.venueSeat.id }).from(t.venueSeat).where(and(eq(t.venueSeat.floor, '3F'), eq(t.venueSeat.block, 'L2'))).limit(1))[0].id;
+    const mid = (await db.select({ id: t.venueSeat.id }).from(t.venueSeat).where(and(eq(t.venueSeat.floor, '3F'), eq(t.venueSeat.block, 'C0'))).limit(1))[0].id;
+    const [sr, ss] = side.split('-'), [mr, ms] = mid.split('-');
+    await db.insert(t.joinEraTicket).values([
+      { eventId: ev.id, ticketNo: 'E1-1', orderNo: 'E1', floor: '3樓', rowNo: `${sr}排`, seatNo: `${ss}號`, price: 0, status: 'sold' },
+      { eventId: ev.id, ticketNo: 'E2-1', orderNo: 'E2', floor: '3樓', rowNo: `${mr}排`, seatNo: `${ms}號`, price: 2550, status: 'sold' },
+      { eventId: ev.id, ticketNo: 'E3-1', orderNo: 'E3', floor: '4樓', rowNo: '30排', seatNo: '5號', price: 1000, status: 'sold' },
+    ]);
+    const s = (await salesOverview(db))!;
+    expect(s.era.sold).toBe(2);
+    expect(s.hall.find((h) => h.key === '3F')!.prices).toEqual([{ price: 2550, n: 1 }]); // 0 元×1（兩側）不見了
+    const { boardData } = await import('@/lib/checkinBoard');
+    const b = await boardData(db);
+    expect(b.boxes.find((x) => x.name === '年代')!.total).toBe(2);
+    expect(s.expected.era).toBe(2);
+  });
+});

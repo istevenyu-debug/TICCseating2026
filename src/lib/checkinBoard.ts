@@ -13,6 +13,7 @@ import { randomBytes } from 'node:crypto';
 import { and, eq, inArray } from 'drizzle-orm';
 import type { Db } from '@/db/client';
 import * as t from '@/db/schema';
+import { isSideEra, sideSeatIds } from './joinQueue';
 import { BookingError } from './booking';
 import { giftCheckRows, giftPaperSerial } from './joinGift';
 import { eraFloorOf } from './eraQr';
@@ -108,8 +109,10 @@ async function sources(db: Db) {
   const giftSerials = new Set(gifts.map((x) => x.serial));
   const paperSerials = new Set(papers.map((x) => giftPaperSerial(x.no)));
   // 年代：售出明細依樓層（已退不算）
-  const era = await db.select({ floor: t.joinEraTicket.floor, at: t.joinEraTicket.updatedAt }).from(t.joinEraTicket)
-    .where(and(eq(t.joinEraTicket.eventId, ev.id), eq(t.joinEraTicket.status, 'sold')));
+  // 三樓兩側是我們的座位（年代也開了貴賓券給我們）：名單裡的那些不算年代，已經算在我們的票（12-05）
+  const side = await sideSeatIds(db);
+  const era = (await db.select({ floor: t.joinEraTicket.floor, row: t.joinEraTicket.rowNo, seat: t.joinEraTicket.seatNo, at: t.joinEraTicket.updatedAt }).from(t.joinEraTicket)
+    .where(and(eq(t.joinEraTicket.eventId, ev.id), eq(t.joinEraTicket.status, 'sold')))).filter((x) => !isSideEra(side, x));
   // 只算 3–5 樓（年代賣的樓層）；名單裡若有別的樓層（例如 2M）不算
   add('era', '年代', 0);
   for (const x of era) { if (['3F', '4F', '5F'].includes(eraFloorOf(x.floor))) add('era', '年代', 1); }
