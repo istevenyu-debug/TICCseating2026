@@ -103,3 +103,23 @@ describe('年代買方行前通知', () => {
     expect(eraNoticeMail('【演出】行前通知\n王 您好：\n看這裡 https://a.example.com/x').html).toContain('<a href="https://a.example.com/x"');
   });
 });
+
+describe('行前通知整理（12-06）', () => {
+  it('主旨移出內文、拿掉重複問候、不要截圖、座位與票放最前面', async () => {
+    const { tidyCfg, noticeText } = await import('@/lib/eraNotice');
+    const c = tidyCfg({ subject: '行前通知', body: '主旨：【行前通知】12/9 古儒吉大師課程｜入場時間\n\n親愛的朋友您好：\n感謝您報名\n② 出示：電子 QR Code 或實體票券（電子票券請於年代 App 開啟 QR Code）',
+      eTip: '電子票：請事先在「年代售票」App 打開您的票券，入場前可先截圖備用。', paperTip: '紙本票：請記得攜帶紙本票券入場。', contact: '', exclude: '', testEmail: '', cap: 450 });
+    expect(c.subject).toBe('【行前通知】12/9 古儒吉大師課程｜入場時間');
+    expect(c.body).not.toContain('主旨');
+    expect(c.body).not.toContain('親愛的朋友');
+    expect(c.body).toContain('請看上方「您的票」');
+    expect(c.eTip).toContain('不要用截圖');
+    const txt = noticeText('古儒吉', c, { buyer: '陳怡禎', seats: ['3樓-13排-9號'], paper: false, e: true }).split('\n');
+    expect(txt[0]).toBe('【行前通知】12/9 古儒吉大師課程｜入場時間');
+    expect(txt[1]).toBe('陳怡禎 您好：');
+    expect(txt[2]).toBe('【您的座位】3樓-13排-9號');
+    expect(txt[3]).toContain('【您的票】電子票');
+    expect(txt[4]).toBe('感謝您報名');
+    expect(tidyCfg(c)).toEqual(c); // 再整理一次不變
+  });
+});

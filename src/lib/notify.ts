@@ -511,6 +511,8 @@ export function eraNoticeMail(text: string, fromName = ''): MailExtra {
   const greet = lines[1] ?? '';
   const esc2 = (x: string) => x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   const link = (x: string) => esc2(x).replace(/https?:\/\/[^\s<>"，。、；）」]+/g, (u) => `<a href="${u}" style="color:#1d4ed8;word-break:break-all">${u}</a>`);
-  const extraHtml = lines.slice(2).filter((x) => x.trim()).map((x) => `<p style="margin:0 0 12px;font-size:15px;line-height:1.7;color:#1f2a44">${link(x)}</p>`).join('');
+  const extraHtml = lines.slice(2).filter((x) => x.trim()).map((x) => (/^【您的(座位|票)】/.test(x)
+    ? `<p style="margin:0 0 10px;font-size:15px;line-height:1.7;color:#1f2a44;background:#fff7e6;border-left:4px solid #b85c00;padding:8px 12px;border-radius:4px">${link(x).replace(/^(【[^】]+】)/, '<b>$1</b>')}</p>`
+    : `<p style="margin:0 0 12px;font-size:15px;line-height:1.7;color:#1f2a44">${link(x)}</p>`)).join('');
   return { html: mailLayout({ ev, title, greet, paras: [], extraHtml, fromName }) };
 }

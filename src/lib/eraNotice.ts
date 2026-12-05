@@ -14,14 +14,15 @@ import { orderBase } from './eraParse';
 import { isValidEmail } from './validation';
 
 const CFG_KEY = 'eraNotice';
+const E_TIP = '電子票：入場時請直接打開「年代售票」App 出示 QR（請不要用截圖）。若是別人轉贈給您的票，請先在 App 按「接收票券」。';
 const MAIL2_KEY = 'email2';
 export const ERA_NOTICE = 'era_notice';
 
 export interface NoticeCfg { subject: string; body: string; eTip: string; paperTip: string; contact: string; exclude: string; testEmail: string; cap: number }
 const DEFAULT_CFG: NoticeCfg = {
   subject: '行前通知',
-  body: '感謝您購買本場次的票券，提醒您入場資訊：\n日期：12/9（三）\n18:30 開放入場，19:30 開始，請提早到場。\n地點：台北國際會議中心大會堂（請依票上樓層入場）\n驗票後會為您戴上手環，中場進出請出示手環。',
-  eTip: '電子票：請事先在「年代售票」App 打開您的票券，入場前可先截圖備用。若是別人轉贈給您的票，請先在 App 按「接收票券」。',
+  body: '感謝您購買本場次的票券，提醒您入場資訊：\n日期：12/9（三）\n17:30 開放入場，18:20 前完成報到，18:30 開始，請提早到場。\n地點：台北國際會議中心大會堂（請依票上樓層入場）\n驗票後會為您戴上手環，中場進出請出示手環。',
+  eTip: E_TIP,
   paperTip: '紙本票：請記得攜帶紙本票券入場。',
   contact: '',
   exclude: '',
@@ -60,7 +61,22 @@ export async function saveMail2(db: Db, actor: string, v: { user: string; pass?:
 
 /* ---------- 設定（後台填） ---------- */
 
-export const getNoticeCfg = (db: Db) => getJson<NoticeCfg>(db, CFG_KEY, DEFAULT_CFG);
+export const getNoticeCfg = async (db: Db) => tidyCfg(await getJson<NoticeCfg>(db, CFG_KEY, DEFAULT_CFG));
+
+/** 12-06：已存的設定自動整理（不必重填）：
+ *  電子票不要截圖；內文的「主旨：」移到主旨；拿掉重複的「親愛的朋友您好」；報到流程 ② 不重複講年代 App */
+export function tidyCfg(c: NoticeCfg): NoticeCfg {
+  let subject = c.subject;
+  const body = c.body.split('\n').filter((line) => {
+    const x = line.trim();
+    const m = x.match(/^主旨[：:]\s*(.+)$/);
+    if (m) { if (!subject.trim() || subject.trim() === '行前通知') subject = m[1].trim(); return false; }
+    return !/^親愛的朋友(們)?[，,]?\s*您?好[：:！!]?$/.test(x);
+  }).map((line) => line.replace(/出示：電子 ?QR ?Code 或實體票券（電子票券請於年代 ?App 開啟 ?QR ?Code）/, '出示：電子 QR Code 或紙本票券（請看上方「您的票」）'))
+    .join('\n').replace(/^\n+/, '');
+  const eTip = /截圖備用/.test(c.eTip) ? E_TIP : c.eTip;
+  return { ...c, subject: subject.slice(0, 80), body, eTip };
+}
 export async function saveNoticeCfg(db: Db, actor: string, v: Partial<NoticeCfg>) {
   const cur = await getNoticeCfg(db);
   const next: NoticeCfg = {
@@ -133,13 +149,16 @@ async function groups(db: Db) {
 
 /** 一封信的內容（純文字；HTML 在寄送時由 eraNoticeMail 轉，網址可點） */
 export function noticeText(evName: string, cfg: NoticeCfg, g: Pick<Group, 'buyer' | 'seats' | 'paper' | 'e'>) {
+  // 主旨自己有【…】就直接用（不再加場次名，避免【…】【…】）
+  const head = cfg.subject.trim().startsWith('【') ? cfg.subject.trim() : `【${evName}】${cfg.subject}`;
+  // 12-06：每個人自己的座位、票種提醒放最前面，接著才是內文
+  const tips = [...(g.e && cfg.eTip.trim() ? [cfg.eTip.trim()] : []), ...(g.paper && cfg.paperTip.trim() ? [cfg.paperTip.trim()] : [])];
   const lines = [
-    `【${evName}】${cfg.subject}`,
+    head,
     `${g.buyer || '貴賓'} 您好：`,
+    ...(g.seats.length ? [`【您的座位】${g.seats.join('、')}`] : []),
+    ...tips.map((x) => `【您的票】${x}`),
     ...cfg.body.split('\n').map((x) => x.trim()).filter(Boolean),
-    ...(g.seats.length ? [`您的座位：${g.seats.join('、')}`] : []),
-    ...(g.e && cfg.eTip.trim() ? [cfg.eTip.trim()] : []),
-    ...(g.paper && cfg.paperTip.trim() ? [cfg.paperTip.trim()] : []),
     ...(cfg.contact.trim() ? [`有問題請洽：${cfg.contact.trim()}`] : []),
   ];
   return lines.join('\n');

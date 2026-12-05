@@ -323,6 +323,13 @@
       "when": 1796476943467,
       "tag": "0045_gate_desk",
       "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1796510729570,
+      "tag": "0046_show_1830",
+      "breakpoints": true
     }
   ]
 }
