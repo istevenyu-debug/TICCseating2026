@@ -21,6 +21,7 @@ import { restorePreorder, setPreorderRemits, cancelConfirmedPreorder, cancelPreo
 import { createGates, undoCheckin, updateGate } from '@/lib/ticket';
 import { clearPractice, setLiveAt } from '@/lib/practice';
 import { mailLead, renewLeadLink, saveLead, setLeadActive } from '@/lib/crew';
+import { noticePreview, noticeSend, noticeTest, saveMail2, saveNoticeCfg, uploadBuyers } from '@/lib/eraNotice';
 import { resetPreview, resetSales } from '@/lib/reset';
 import { addVenues, decideReg, deleteReg, deleteVenue, editReg, mergeVenue, paintFloor3, presetFloor3, renewPickCode, sendLinks, sendPickLinks, setJoinSettings, setRegVenue, updateVenue } from '@/lib/join';
 import { mergeGroups, moveReport, renameGroup } from '@/lib/joinGroup';
@@ -212,6 +213,12 @@ const action = z.discriminatedUnion('action', [
   z.object({ action: z.literal('crew.lead.renew'), which: z.enum(['manage', 'join']) }),
   z.object({ action: z.literal('crew.lead.active'), active: z.boolean() }),
   z.object({ action: z.literal('crew.lead.mail') }),
+  z.object({ action: z.literal('era.notice.preview') }),
+  z.object({ action: z.literal('era.notice.test') }),
+  z.object({ action: z.literal('era.notice.send'), emails: z.array(z.string().max(120)).max(600) }),
+  z.object({ action: z.literal('era.notice.upload'), rows: z.array(z.object({ ticketNo: z.string().max(60), seat: z.string().max(60), pickup: z.string().max(60), buyer: z.string().max(80), email: z.string().max(160), phone: z.string().max(40), ticketType: z.string().max(60) })).max(6000) }),
+  z.object({ action: z.literal('era.notice.mail2'), user: z.string().max(120), pass: z.string().max(80).optional(), fromName: z.string().max(60) }),
+  z.object({ action: z.literal('era.notice.cfg'), subject: z.string().max(80), body: z.string().max(3000), eTip: z.string().max(500), paperTip: z.string().max(500), contact: z.string().max(300), exclude: z.string().max(5000), testEmail: z.string().max(120), cap: z.number() }),
   z.object({ action: z.literal('reset.preview') }),
   z.object({ action: z.literal('reset.run'), confirm: z.literal('清除', { errorMap: () => ({ message: '請輸入「清除」兩個字確認' }) }),
     keepLinkIds: z.array(id).max(500), close: z.boolean() }),
@@ -499,6 +506,12 @@ export async function POST(req: Request) {
       case 'crew.lead.save': mustBeAdmin(); return saveLead(db, who, a);
       case 'crew.lead.renew': mustBeAdmin(); return renewLeadLink(db, who, a.which);
       case 'crew.lead.active': mustBeAdmin(); return setLeadActive(db, who, a.active);
+      case 'era.notice.preview': mustBeAdmin(); return noticePreview(db);
+      case 'era.notice.test': { mustBeAdmin(); const r = await noticeTest(db, who); dispatchQueued(db).catch(() => undefined); return r; }
+      case 'era.notice.send': { mustBeAdmin(); const r = await noticeSend(db, who, a.emails); dispatchQueued(db).catch(() => undefined); return r; }
+      case 'era.notice.upload': mustBeAdmin(); return uploadBuyers(db, who, a.rows);
+      case 'era.notice.mail2': mustBeAdmin(); return saveMail2(db, who, a);
+      case 'era.notice.cfg': mustBeAdmin(); return saveNoticeCfg(db, who, a);
       case 'crew.lead.mail': { mustBeAdmin(); const r = await mailLead(db, who, joinBase(req)); dispatchQueued(db).catch(() => undefined); return r; }
       case 'reset.preview': return resetPreview(db);
       case 'reset.run': return resetSales(db, who, { keepLinkIds: a.keepLinkIds, close: a.close });

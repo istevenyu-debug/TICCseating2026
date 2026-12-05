@@ -2371,6 +2371,92 @@ function TestClear({ until, open }: { until: string; open: boolean }) {
   );
 }
 
+type NoticePv = Awaited<ReturnType<typeof import('@/lib/eraNotice').noticePreview>>;
+/** 年代買方行前通知（12-05）：上傳年代新匯出 → 填內容 → 預覽 → 寄測試信 → 確定寄出（第二寄件信箱，每天上限） */
+function EraNoticeCard() {
+  const { act, busy, setMsg, sure, confirm2 } = useAdmin();
+  const [open, setOpen] = useState(false);
+  const [pv, setPv] = useState<NoticePv | null>(null);
+  const [cfg, setCfg] = useState<NoticePv['cfg'] | null>(null);
+  const [m2, setM2] = useState({ user: '', pass: '', fromName: '' });
+  const refresh = async () => {
+    const r = await act({ action: 'era.notice.preview' }) as NoticePv | null;
+    if (r) { setPv(r); setCfg((c) => c ?? r.cfg); setM2((m) => (m.user ? m : { user: r.mail2?.user ?? '', pass: '', fromName: r.mail2?.fromName ?? '' })); }
+  };
+  async function onFile(file: File) {
+    try {
+      const X = await import('xlsx');
+      const wb = X.read(new Uint8Array(await file.arrayBuffer()), { type: 'array' });
+      const g = X.utils.sheet_to_json<unknown[]>(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: '' }).map((r) => r.map((c) => String(c ?? '').trim()));
+      const hi = g.findIndex((r) => r.some((c) => c.includes('訂單編號')));
+      if (hi < 0) { setMsg({ kind: 'err', text: '找不到「訂單編號」欄，請確認是年代的匯出檔。' }); return; }
+      const h = g[hi];
+      const col = (...w: string[]) => h.findIndex((c) => w.some((x) => c.toLowerCase().includes(x.toLowerCase())));
+      const c = { no: col('訂單編號'), seat: col('座位'), pickup: col('取票方式'), buyer: col('訂購者', '購買人', '姓名'), email: col('email', 'e-mail', '電子郵件', '信箱'), phone: col('電話', '手機'), type: col('票種') };
+      if (c.email < 0) { setMsg({ kind: 'err', text: '找不到 email 欄。' }); return; }
+      const v = (r: string[], i: number) => (i >= 0 ? r[i] ?? '' : '');
+      const rows = g.slice(hi + 1).filter((r) => /^[A-Za-z0-9]{6,}/.test(v(r, c.no))).map((r) => ({ ticketNo: v(r, c.no), seat: v(r, c.seat), pickup: v(r, c.pickup), buyer: v(r, c.buyer), email: v(r, c.email), phone: v(r, c.phone), ticketType: v(r, c.type) }));
+      const r = await act({ action: 'era.notice.upload', rows }, `已上傳年代買方名單 ${rows.length} 張`);
+      if (r) await refresh();
+    } catch { setMsg({ kind: 'err', text: '讀不到這個檔案。請用 Excel（.xlsx／.xls）或 .csv。' }); }
+  }
+  if (!open) return (
+    <div className="card"><h2>年代買方行前通知 <span className="small muted">上傳年代買方名單，一人一封，用第二寄件信箱寄</span></h2>
+      <button className="btn small" onClick={async () => { setOpen(true); await refresh(); }}>開啟</button></div>
+  );
+  const f = cfg;
+  return (
+    <div className="card">
+      <h2>年代買方行前通知 <button className="btn small" onClick={() => setOpen(false)}>收起</button></h2>
+      <h3>1. 第二寄件信箱 {pv?.mail2 ? <span className="small" style={{ color: '#0f6e56' }}>已設定：{pv.mail2.user}</span> : <span className="small" style={{ color: '#a32d2d' }}>尚未設定</span>}</h3>
+      <div className="fields">
+        <label>Gmail 信箱<input value={m2.user} onChange={(e) => setM2({ ...m2, user: e.target.value })} placeholder="另一個 Gmail" /></label>
+        <label>應用程式密碼<input type="password" value={m2.pass} onChange={(e) => setM2({ ...m2, pass: e.target.value })} placeholder={pv?.mail2 ? '不改請留空' : '16 碼應用程式密碼'} /></label>
+        <label>寄件人名稱<input value={m2.fromName} onChange={(e) => setM2({ ...m2, fromName: e.target.value })} placeholder="例：生活的藝術" /></label>
+      </div>
+      <button className="btn small" style={{ marginTop: 6 }} disabled={busy || !m2.user} onClick={async () => { if (await act({ action: 'era.notice.mail2', ...m2 }, '已儲存第二寄件信箱')) { setM2({ ...m2, pass: '' }); await refresh(); } }}>儲存信箱</button>
+
+      <h3>2. 上傳年代買方名單</h3>
+      <p className="small muted" style={{ margin: 0 }}>年代新匯出（有訂購者、email、電話、取票方式）。只用來寄行前通知，不影響「十二」的年代名單。目前：{pv?.total ?? 0} 張。</p>
+      <input type="file" accept=".xlsx,.xls,.csv" disabled={busy} onChange={(e) => { const fl = e.target.files?.[0]; if (fl) onFile(fl); e.target.value = ''; }} />
+
+      {f && <>
+        <h3>3. 信件內容</h3>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <label>主旨（前面自動加【演出名稱】）<input value={f.subject} onChange={(e) => setCfg({ ...f, subject: e.target.value })} /></label>
+          <label>內文（一行一段；網址會變成可點的連結）<textarea rows={7} value={f.body} onChange={(e) => setCfg({ ...f, body: e.target.value })} style={{ width: '100%' }} /></label>
+          <label>電子票的人加這段<textarea rows={2} value={f.eTip} onChange={(e) => setCfg({ ...f, eTip: e.target.value })} style={{ width: '100%' }} /></label>
+          <label>紙本票的人加這段<textarea rows={2} value={f.paperTip} onChange={(e) => setCfg({ ...f, paperTip: e.target.value })} style={{ width: '100%' }} /></label>
+          <label>聯絡方式（信末「有問題請洽」）<input value={f.contact} onChange={(e) => setCfg({ ...f, contact: e.target.value })} placeholder="例：王小姐 0912-345-678／LINE ID xxx" /></label>
+          <label>排除名單（我們開的；訂購者姓名、Email 或訂單編號，一行一個）<textarea rows={3} value={f.exclude} onChange={(e) => setCfg({ ...f, exclude: e.target.value })} style={{ width: '100%' }} /></label>
+          <div className="fields">
+            <label>測試信箱（寄給自己看）<input value={f.testEmail} onChange={(e) => setCfg({ ...f, testEmail: e.target.value })} /></label>
+            <label>每天最多寄幾封<input type="number" value={f.cap} onChange={(e) => setCfg({ ...f, cap: Number(e.target.value) })} /></label>
+          </div>
+          <button className="btn small pri" disabled={busy} onClick={async () => { const r = await act({ action: 'era.notice.cfg', ...f }, '已儲存信件內容'); if (r) await refresh(); }}>儲存內容</button>
+        </div>
+      </>}
+
+      {pv && <>
+        <h3>4. 預覽與寄出</h3>
+        <div className="small">名單 {pv.total} 張・排除揪團 {pv.exJoin} 張、排除名單 {pv.exList} 張・沒有 Email {pv.noEmail.length} 張・已寄過 {pv.sentBefore} 人</div>
+        <div style={{ fontWeight: 700, margin: '6px 0' }}>要寄 {pv.sendN} 封（一人一封）</div>
+        <details><summary className="small">範例信</summary><pre style={{ whiteSpace: 'pre-wrap', fontSize: 13, background: '#f6f3ec', padding: 8, borderRadius: 6 }}>{pv.sample}</pre></details>
+        {!!pv.sendN && <details><summary className="small">收件人名單（前 500）</summary>{pv.send.map((g) => <div key={g.email} className="small">{g.buyer}・{g.email}・{g.seats.join('、')}{g.paper ? '・紙本' : ''}</div>)}</details>}
+        {!!pv.noEmail.length && <details><summary className="small">沒有 Email（{pv.noEmail.length} 張，請自行聯絡）</summary>{pv.noEmail.map((x) => <div key={x.ticketNo} className="small">{x.buyer || '（無名）'}・{x.phone || '無電話'}・{x.seat}</div>)}</details>}
+        <div className="row" style={{ marginTop: 8 }}>
+          <button className="btn small" disabled={busy || !pv.mail2} onClick={async () => { const r = await act({ action: 'era.notice.test' }) as { to: string } | null; if (r) setMsg({ kind: 'ok', text: `已寄測試信給 ${r.to}，請先看信再寄出` }); await refresh(); }}>寄測試信給我</button>
+          <button className="btn small pri" disabled={busy || !pv.mail2 || !pv.sendN} onClick={() => confirm2('era-send', async () => { const r = await act({ action: 'era.notice.send', emails: pv.send.map((g) => g.email) }) as { sent: number } | null; if (r) setMsg({ kind: 'ok', text: `已排入 ${r.sent} 封，每天最多 ${pv.cfg.cap} 封，超過的隔天自動接著寄` }); await refresh(); })}>{sure === 'era-send' ? `確定寄出這 ${Math.min(pv.sendN, 500)} 封？再按一次` : `確定寄出 ${Math.min(pv.sendN, 500)} 封`}</button>
+          <button className="btn small" disabled={busy} onClick={refresh}>重新整理</button>
+        </div>
+        {pv.sendN > 500 && <p className="small muted">一次最多 500 封；寄出後再按一次「確定寄出」寄剩下的。</p>}
+        <div className="small" style={{ marginTop: 6 }}>寄送狀態：排隊中 {pv.status.queued}・已寄 {pv.status.sent}・失敗 {pv.status.failed}{!pv.mail2 ? '（第二信箱未設定，信會留在排隊中）' : ''}</div>
+        {!!pv.status.failedList.length && <details><summary className="small">失敗名單</summary>{pv.status.failedList.map((x) => <div key={x.email} className="small">{x.email}：{x.error}</div>)}</details>}
+      </>}
+    </div>
+  );
+}
+
 /** 驗票志工與練習（11-29）：負責人管理連結、志工報名連結、正式驗票時間、練習紀錄 */
 function CrewAdmin() {
   const { st, act, busy, setMsg, sure, confirm2 } = useAdmin();
@@ -2454,6 +2540,7 @@ function Gates() {
       </div>
       {st.board && <BoardAdmin b={st.board} eventName={st.event.name} act={act} busy={busy} sure={sure} confirm2={confirm2} setMsg={setMsg} />}
       <CrewAdmin />
+      {st.user?.role === 'admin' && <EraNoticeCard />}
       <div className="grid2">
         <div className="card">
           <h2>驗票門口 <span className="small muted">每個門一條連結，傳給該門工作人員，用手機打開就能掃描</span></h2>

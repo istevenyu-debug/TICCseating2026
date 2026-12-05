@@ -650,3 +650,27 @@ export const gateHandoff = pgTable('gate_handoff', {
   by: text('by').notNull().default(''),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({ code: uniqueIndex('gate_handoff_code_idx').on(t.code) }));
+
+/** 年代買方名單（12-05：年代新匯出，有訂購者、email、電話、取票方式）：只用來寄行前通知，跟年代名單（join_era_ticket）分開 */
+export const eraBuyer = pgTable('era_buyer', {
+  id: serial('id').primaryKey(),
+  eventId: integer('event_id').notNull().references(() => event.id),
+  ticketNo: text('ticket_no').notNull(), // ER2611130000062-2
+  orderNo: text('order_no').notNull(), // 去掉 -2
+  seat: text('seat').notNull().default(''), // 3樓-14排-19號
+  pickup: text('pickup').notNull().default(''), // 取票方式：電子票券／國內郵寄…
+  buyer: text('buyer').notNull().default(''),
+  email: text('email').notNull().default(''),
+  phone: text('phone').notNull().default(''),
+  ticketType: text('ticket_type').notNull().default(''),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** 年代行前通知：每個 Email 只寄一次 */
+export const eraNoticeSent = pgTable('era_notice_sent', {
+  id: serial('id').primaryKey(),
+  eventId: integer('event_id').notNull().references(() => event.id),
+  email: text('email').notNull(),
+  notifId: integer('notif_id'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({ one: uniqueIndex('era_notice_sent_idx').on(t.eventId, t.email) }));

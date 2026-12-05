@@ -9,7 +9,7 @@
  * 寄送帳號存在 app_setting 資料表，由後台「通知設定」填寫；也可用環境變數設定（優先）。
  * 密碼類設定只寫不讀，不會回傳到後台畫面。
  */
-import { and, asc, desc, eq, inArray, isNull, lte, or } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, lte, ne, or } from 'drizzle-orm';
 import type { Db } from '@/db/client';
 import * as t from '@/db/schema';
 import { BookingError } from './booking';
@@ -169,8 +169,11 @@ export function dispatchQueued(db: Db, senders: Senders = realSenders, now = () 
         // 沒設定簡訊帳號＝不用簡訊：排隊中的簡訊直接拿掉，不寄、不顯示
         if (!(await getNotifyConfig(db)).sms) await db.delete(t.notification).where(and(eq(t.notification.status, 'queued'), eq(t.notification.channel, 'sms')));
         // 排程的（招待演出前寄出）時間到了才寄
+        // 年代行前通知用第二信箱寄；今天到上限（或還沒設定第二信箱）就先略過，不擋其他信
+        const eraHold = !(await (await import('./eraNotice')).getMail2(db)) || (await (await import('./eraNotice')).eraNoticeCapped(db, now()));
         const rows = await db.select().from(t.notification)
-          .where(and(eq(t.notification.status, 'queued'), or(isNull(t.notification.sendAfter), lte(t.notification.sendAfter, now()))))
+          .where(and(eq(t.notification.status, 'queued'), or(isNull(t.notification.sendAfter), lte(t.notification.sendAfter, now())),
+            ...(eraHold ? [ne(t.notification.template, 'era_notice')] : [])))
           .orderBy(asc(t.notification.id)).limit(20);
         if (!rows.length) return;
         const cfg = await getNotifyConfig(db);
@@ -189,6 +192,20 @@ async function deliverOne(db: Db, n: typeof t.notification.$inferSelect, cfg: No
   if (n.channel === 'push') return deliverPush(db, n, senders, now, set);
   if (!n.recipient.trim()) return set({ status: 'failed', error: '沒有收件人' });
   const isSms = n.channel === 'sms';
+  if (n.template === 'era_notice') {
+    // 年代行前通知：第二寄件信箱
+    const c2 = await (await import('./eraNotice')).getMail2(db);
+    if (!c2) return; // 還沒設定：留在佇列
+    try {
+      await senders.email(c2, n.recipient, n.content.split('\n')[0] || '行前通知', n.content, eraNoticeMail(n.content, c2.fromName));
+      await set({ status: 'sent', sentAt: now, error: null, attempts: n.attempts + 1 });
+    } catch (e) {
+      const attempts = n.attempts + 1;
+      const msg = String((e as Error).message ?? e).slice(0, 300);
+      await set(attempts >= MAX_ATTEMPTS ? { status: 'failed', error: msg, attempts } : { error: msg, attempts });
+    }
+    return;
+  }
   const c = isSms ? cfg.sms : cfg.email;
   if (!c) return set({ status: 'simulated', error: isSms ? '尚未設定簡訊帳號，只存紀錄' : '尚未設定 Email 寄件帳號，只存紀錄' });
   try {
@@ -484,4 +501,16 @@ export function startDispatcher(db: Db) {
       .finally(() => { dispatchQueued(db).catch(() => undefined); });
   }, 30_000);
   g.__ticcDispatch.unref?.();
+}
+
+/** 年代行前通知：第一行【演出】主旨、第二行稱呼，其餘每行一段；網址可點 */
+export function eraNoticeMail(text: string, fromName = ''): MailExtra {
+  const lines = text.split('\n');
+  const ev = lines[0]?.match(/^【([^】]+)】/)?.[1] ?? '';
+  const title = (lines[0] ?? '').replace(/^【[^】]+】/, '').replace(/（測試）/, '') || '行前通知';
+  const greet = lines[1] ?? '';
+  const esc2 = (x: string) => x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const link = (x: string) => esc2(x).replace(/https?:\/\/[^\s<>"，。、；）」]+/g, (u) => `<a href="${u}" style="color:#1d4ed8;word-break:break-all">${u}</a>`);
+  const extraHtml = lines.slice(2).filter((x) => x.trim()).map((x) => `<p style="margin:0 0 12px;font-size:15px;line-height:1.7;color:#1f2a44">${link(x)}</p>`).join('');
+  return { html: mailLayout({ ev, title, greet, paras: [], extraHtml, fromName }) };
 }
