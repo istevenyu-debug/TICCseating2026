@@ -117,8 +117,8 @@ export async function undoSeatmap(db: Db, actor: string) {
  * 2M、3F 兩側「已售」怎麼算（使用者 2026-11-29）：
  * - 座位用途是器材（攝影／器材／設備、不開放）→ 算已售（小字註明）。
  * - 一般買方賣出的票（持票人同名加 01、02…）算已售（11/29 10:42）。
- * - 其他座位要有姓名才算已售：VIP、公益、3F 粉紅贈席、志工席；
- *   沒名字（空白、待定、保留…）＝未售。保留席空著也是未售。
+ * - 12-06 使用者改：劃了位就算已售（VIP、公益、網紅、3F 贈席沒填名也算），也都要入場驗票；
+ *   'noname' 只是提醒還沒填名（算已售）。保留席空著（沒劃位）是未售。
  * 姓名：有訂單看訂單座位的持票人；3F 揪團贈席看入座者（預設負責人）。
  */
 export type SeatClass = 'sold' | 'pending' | 'gear' | 'noname' | 'unsold';
@@ -250,11 +250,11 @@ export async function salesOverview(db: Db, now = new Date()) {
   const sideVol = sideSeats.filter((x) => x.code === 'join-vol');
   const sideVolNamed = sideVol.filter((x) => x.cls === 'sold' && !x.vip).length; // 志工本人（VIP／公益坐在志工席的另外算）
   const sideVip = sideSeats.filter((x) => x.vip && x.cls === 'sold').length, sideVipBlank = sideSeats.filter((x) => x.vip && x.cls === 'noname').length;
-  const named = (xs: { cls: SeatClass }[]) => cnt(xs, 'sold') + cnt(xs, 'gear');
+  const named = (xs: { cls: SeatClass }[]) => cnt(xs, 'sold') + cnt(xs, 'gear') + cnt(xs, 'noname');
   const notes = (xs: { cls: SeatClass }[], extra: string[] = []) => [
     cnt(xs, 'pending') ? `待確認 ${cnt(xs, 'pending')}` : '', ...extra,
     cnt(xs, 'gear') ? `器材 ${cnt(xs, 'gear')}（算已售）` : '',
-    cnt(xs, 'noname') ? `已排位未填名 ${cnt(xs, 'noname')}（算未售）` : '',
+    cnt(xs, 'noname') ? `已劃位未填名 ${cnt(xs, 'noname')}（算已售）` : '',
   ].filter(Boolean).join('・');
   const byKey = new Map<string, { sold: number; refunded: number; prices: Map<number, number> }>();
   for (const x of tkAll) {

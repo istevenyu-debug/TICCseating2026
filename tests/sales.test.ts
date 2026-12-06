@@ -66,7 +66,7 @@ describe('全場銷售總覽（依 TICC 座位圖）', () => {
     expect(p.left).toBe(before.left - 1);
     expect(after.twoM.vipSeats).toBe(3);
   });
-  it('2M、3F 兩側：有姓名才算已售；器材位算已售；沒名字、保留空位、志工席都算未售（11/29）', async () => {
+  it('2M、3F 兩側：劃了位就算已售（沒填名也算，12-06）；器材位算已售；保留空位、沒劃位的志工席算未售', async () => {
     const db = await createPgliteDb();
     await seedVenue(db);
     const ev = await createEvent(db, { name: '萬變中', showAt: new Date('2026-12-09T19:30:00+08:00'), vipInstalled: false, holdMinutes: 60 });
@@ -92,9 +92,9 @@ describe('全場銷售總覽（依 TICC 座位圖）', () => {
     await db.update(t.orders).set({ vip: false }).where(eq(t.orders.id, pv.orderId));
     const s = (await salesOverview(db))!;
     const m = s.hall.find((h) => h.key === '2M')!;
-    expect([m.sold, m.left]).toEqual([4, m.total - 4]); // 王大明＋器材＋一般買方 2 席
+    expect([m.sold, m.left]).toEqual([6, m.total - 6]); // 王大明＋公益 2（未填名）＋器材＋一般買方 2 席
     expect(m.note).toContain('器材 1（算已售）');
-    expect(m.note).toContain('已排位未填名 2（算未售）');
+    expect(m.note).toContain('已劃位未填名 2（算已售）');
     const sd = s.hall.find((h) => h.key === '3F側')!;
     expect([sd.total, sd.sold, sd.left]).toEqual([214, 1, 213]); // 只有器材算；志工席沒名字＝未售
     expect(sd.note).toContain('志工席位置 1 席（志工已填名 0）');
