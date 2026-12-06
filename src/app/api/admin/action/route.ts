@@ -21,6 +21,7 @@ import { restorePreorder, setPreorderRemits, cancelConfirmedPreorder, cancelPreo
 import { createGates, undoCheckin, updateGate } from '@/lib/ticket';
 import { clearPractice, setLiveAt } from '@/lib/practice';
 import { mailLead, renewLeadLink, saveLead, setLeadActive } from '@/lib/crew';
+import { lookupQr } from '@/lib/qrLookup';
 import { noticePreview, noticeSend, noticeTest, saveMail2, saveNoticeCfg, uploadBuyers } from '@/lib/eraNotice';
 import { resetPreview, resetSales } from '@/lib/reset';
 import { addVenues, decideReg, deleteReg, deleteVenue, editReg, mergeVenue, paintFloor3, presetFloor3, renewPickCode, sendLinks, sendPickLinks, setJoinSettings, setRegVenue, updateVenue } from '@/lib/join';
@@ -215,6 +216,7 @@ const action = z.discriminatedUnion('action', [
   z.object({ action: z.literal('crew.lead.active'), active: z.boolean() }),
   z.object({ action: z.literal('crew.lead.mail') }),
   z.object({ action: z.literal('era.notice.preview') }),
+  z.object({ action: z.literal('qr.lookup'), q: z.string().max(40) }),
   z.object({ action: z.literal('era.notice.test') }),
   z.object({ action: z.literal('era.notice.send'), emails: z.array(z.string().max(120)).max(600) }),
   z.object({ action: z.literal('era.notice.upload'), rows: z.array(z.object({ ticketNo: z.string().max(60), seat: z.string().max(60), pickup: z.string().max(60), buyer: z.string().max(80), email: z.string().max(160), phone: z.string().max(40), ticketType: z.string().max(60) })).max(6000) }),
@@ -509,6 +511,7 @@ export async function POST(req: Request) {
       case 'crew.lead.renew': mustBeAdmin(); return renewLeadLink(db, who, a.which);
       case 'crew.lead.active': mustBeAdmin(); return setLeadActive(db, who, a.active);
       case 'era.notice.preview': mustBeAdmin(); return noticePreview(db);
+      case 'qr.lookup': mustBeAdmin(); return lookupQr(db, who, a.q);
       case 'era.notice.test': { mustBeAdmin(); const r = await noticeTest(db, who); dispatchQueued(db).catch(() => undefined); return r; }
       case 'era.notice.send': { mustBeAdmin(); const r = await noticeSend(db, who, a.emails); dispatchQueued(db).catch(() => undefined); return r; }
       case 'era.notice.upload': mustBeAdmin(); return uploadBuyers(db, who, a.rows);

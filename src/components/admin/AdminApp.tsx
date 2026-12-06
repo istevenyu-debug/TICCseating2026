@@ -15,6 +15,7 @@ import { bundleIndex } from '@/lib/bundle';
 import { parseRemits, pasteToGrid, reconcile } from '@/lib/reconcile';
 import { invItemName, invLabel } from '@/lib/invName';
 import { createPortal } from 'react-dom';
+import QRCode from 'qrcode';
 import AdminMap, { type SeatLook } from './AdminMap';
 import { INV_TYPES } from '@/lib/invoiceRules';
 import { appsScript } from '@/lib/formScript';
@@ -3262,6 +3263,60 @@ function VipImport() {
 }
 
 /** 公益劃位專屬連結：一個單位一條，負責人從「保留：公益」座位池選 N 席並填姓名職稱 */
+/** 查 QR（12-07）：打姓名、手機、訂單編號 → 直接看 QR。只看，不寄信、不改 Email */
+type QrHit = { serial: string; value: string; label: string; holder: string; buyer: string; phone: string; plan: string; entered: string | null; paper?: string };
+function QrLookup() {
+  const { st } = useAdmin();
+  const [q, setQ] = useState('');
+  const [list, setList] = useState<QrHit[] | null>(null);
+  const [err, setErr] = useState('');
+  const [show, setShow] = useState<{ hit: QrHit; img: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  if (st.user.role !== 'admin') return null;
+  const find = async () => {
+    if (q.trim().length < 2) { setErr('至少打兩個字'); return; }
+    setBusy(true); setErr('');
+    const r = await fetch('/api/admin/action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'qr.lookup', q }) })
+      .then((x) => x.json()).catch(() => ({ ok: false, message: '網路連線異常' }));
+    setBusy(false);
+    if (!r.ok) { setErr(r.message); return; }
+    setList(r.data as QrHit[]);
+  };
+  const open = async (hit: QrHit) => setShow({ hit, img: await QRCode.toDataURL(hit.value, { margin: 1, width: 520 }) });
+  return (
+    <div className="card">
+      <h2>查 QR（只看）</h2>
+      <p className="small muted" style={{ marginTop: 0 }}>打姓名（買方或持票人）、手機或訂單編號，直接看入場 QR。尊榮、感恩、贈席、單賣、現金、VIP、公益、網紅、三樓揪團贈席都查得到。<b>只看，不寄信、不改 Email。</b></p>
+      <form className="row" style={{ gap: 6 }} onSubmit={(e) => { e.preventDefault(); find(); }}>
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="姓名／手機／訂單編號" style={{ flex: 1 }} aria-label="查 QR" />
+        <button className="btn pri" disabled={busy}>查</button>
+      </form>
+      {err && <p className="err-text small">{err}</p>}
+      {list && (list.length ? (
+        <div style={{ marginTop: 8, maxHeight: 420, overflow: 'auto' }}>
+          {list.map((h, i) => (
+            <div key={`${h.serial}|${h.label}|${i}`} className="row" style={{ justifyContent: 'space-between', gap: 6, padding: '6px 0', borderBottom: '1px solid #eee' }}>
+              <span className="small"><b>{h.label}</b>　{h.holder || '（未填名）'}<br /><span className="muted">{h.plan}・{h.buyer}{h.phone ? ` ${h.phone}` : ''}{h.entered ? `・已入場 ${new Date(h.entered).toLocaleTimeString('zh-TW', { timeZone: 'Asia/Taipei', hour: '2-digit', minute: '2-digit', hour12: false })}` : ''}</span></span>
+              {h.value ? <button className="btn small" onClick={() => open(h)}>看 QR</button> : <span className="small muted">{h.paper}（沒有 QR）</span>}
+            </div>
+          ))}
+        </div>
+      ) : <p className="small muted">查無資料</p>)}
+      {show && createPortal(
+        <div onClick={() => setShow(null)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}>
+          <div onClick={(e) => e.stopPropagation()} style={{ background: '#fff', borderRadius: 12, padding: 20, textAlign: 'center', maxWidth: 380 }}>
+            <div style={{ fontWeight: 700, fontSize: 18 }}>{show.hit.label}</div>
+            <div>{show.hit.holder || '（未填名）'}</div>
+            <img src={show.img} alt="入場 QR" style={{ width: 300, height: 300, margin: '10px auto', display: 'block' }} />
+            <div className="mono small">{show.hit.serial}</div>
+            {show.hit.entered && <div className="err-text small">已入場</div>}
+            <button className="btn" style={{ marginTop: 10 }} onClick={() => setShow(null)}>關閉</button>
+          </div>
+        </div>, document.body)}
+    </div>
+  );
+}
+
 /** VIP 票卡連結：給 VIP 負責人一頁看全部 VIP 票卡（截圖用 LINE 傳／寄給本人）；鎖負責人 Email */
 function VipCardLink({ kind = 'vip' }: { kind?: 'vip' | 'charity' | 'influencer' | 'paid' }) {
   const { st, act, busy, setMsg, sure, confirm2 } = useAdmin();
@@ -3524,6 +3579,7 @@ function Vips() {
         </div>
       </div>
       <div className="side">
+        <QrLookup />
         <CashSale />
         <VipImport />
         <VipCardLink />
