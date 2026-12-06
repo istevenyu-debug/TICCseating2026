@@ -164,3 +164,22 @@ export async function listCash(db: Db) {
     };
   });
 }
+
+/** 現金購票重寄 QR（12-06）：寄到填的 Email（可以是買方或自己），2 樓、三樓都可；不改訂單資料 */
+export async function cashResend(db: Db, actor: string, orderId: number, to: string) {
+  const ev = await ev0(db);
+  const mail = to.trim().toLowerCase();
+  if (!EMAIL.test(mail)) throw new BookingError('INVALID', 'Email 格式不對');
+  const [o] = await db.select().from(t.orders).where(and(eq(t.orders.id, orderId), eq(t.orders.eventId, ev.id)));
+  const [po] = o ? await db.select().from(t.preorder).where(and(eq(t.preorder.linkId, o.linkId), eq(t.preorder.source, 'cash'))) : [];
+  if (!o || !po) throw new BookingError('NOT_FOUND', '找不到這筆現金購票');
+  if (o.status !== 'paid') throw new BookingError('INVALID', '這筆已取消，不能寄 QR');
+  const seats = (await db.select({ floor: t.venueSeat.floor, rowNo: t.venueSeat.rowNo, seatNo: t.venueSeat.seatNo, seatType: t.venueSeat.seatType, code: t.venueSeat.code })
+    .from(t.orderSeat).innerJoin(t.venueSeat, eq(t.venueSeat.id, t.orderSeat.seatId)).where(eq(t.orderSeat.orderId, o.id))).map((s) => seatLabel(s)).join('、');
+  await db.insert(t.notification).values({
+    orderId: o.id, linkId: o.linkId, channel: 'email', template: 'order_confirmed', recipient: mail,
+    content: `【${ev.name}】${o.buyerName ?? ''} 您好，這是您的入場 QR code（${o.orderNo}）。座位：${seats}。入場時出示 QR code 即可，每個 QR code 只能入場一次。`,
+  });
+  await db.insert(t.auditLog).values({ actor, action: 'cash_resend', target: `order:${o.id}`, detail: JSON.stringify({ orderNo: o.orderNo, to: mail }) });
+  return { to: mail, orderNo: o.orderNo };
+}

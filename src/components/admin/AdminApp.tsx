@@ -2662,7 +2662,7 @@ type Look = { invoiceNo: string; createdAt: string; amount: number; items: { nam
 function InvoiceRow({ x, on, toggle }: { x: Inv; on: boolean; toggle: () => void }) {
   const { act, busy, sure, confirm2, setMsg } = useAdmin();
   const [open, setOpen] = useState(false);
-  const [ed, setEd] = useState({ invType: x.invType, invCode: x.invCode, invTitle: x.invTitle });
+  const [ed, setEd] = useState({ invType: x.invType, invCode: x.invCode, invTitle: x.invTitle, email: x.email });
   const [vr, setVr] = useState({ reason: '', reopen: true });
   const [look, setLook] = useState<Look | null>(null);
   const canPick = x.status === 'pending' || x.status === 'failed';
@@ -2717,10 +2717,11 @@ function InvoiceRow({ x, on, toggle }: { x: Inv; on: boolean; toggle: () => void
           {canPick && (
             <div style={{ marginTop: 8 }}>
               <div className="fields">
-                <label className="f">修改發票對象<select value={ed.invType} onChange={(e) => setEd({ invType: e.target.value, invCode: '', invTitle: '' })}>
+                <label className="f">修改發票對象<select value={ed.invType} onChange={(e) => setEd({ ...ed, invType: e.target.value, invCode: '', invTitle: '' })}>
                   {INV_TYPES.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
                 {ed.invType !== 'member' && <label className="f">{ed.invType === 'company' ? '統一編號' : ed.invType === 'donate' ? '愛心碼' : '號碼'}<input value={ed.invCode} onChange={(e) => setEd({ ...ed, invCode: e.target.value.toUpperCase() })} /></label>}
                 {ed.invType === 'company' && <label className="f">公司抬頭<input value={ed.invTitle} onChange={(e) => setEd({ ...ed, invTitle: e.target.value })} /></label>}
+                <label className="f">發票寄送 Email<input type="email" value={ed.email} onChange={(e) => setEd({ ...ed, email: e.target.value })} /></label>
               </div>
               <div className="row" style={{ marginTop: 6 }}>
                 <button className="btn small" disabled={busy} onClick={() => act({ action: 'invoice.edit', id: x.id, ...ed }, '已修改並重新核對')}>儲存並重新核對</button>
@@ -3600,6 +3601,13 @@ function CashSale() {
   const [err, setErr] = useState('');
   const [done, setDone] = useState('');
   const [printId, setPrintId] = useState(0);
+  const [resendTo, setResendTo] = useState<Record<number, string>>({}); // 每筆重寄 QR 的 Email（12-06）
+  async function resend(orderId: number) {
+    setBusy(true); setErr('');
+    const r = await post<{ to: string; orderNo: string }>({ action: 'cash.resend', orderId, to: resendTo[orderId] ?? '' });
+    setBusy(false);
+    if (r.ok) { setMsg({ kind: 'ok', text: `已重寄 ${r.data.orderNo} 的 QR 到 ${r.data.to}` }); setResendTo((m) => ({ ...m, [orderId]: '' })); } else setErr(r.message);
+  }
   useEffect(() => { try { const m = localStorage.getItem('cash:mailTo'); const r = localStorage.getItem('cash:receiver'); setF((x) => ({ ...x, mailTo: m ?? '', receiver: r ?? st.user.displayName ?? '' })); } catch { /* 略過 */ } }, [st.user.displayName]);
   if (st.user.role !== 'admin') return null;
   const post = async <T,>(body: Record<string, unknown>): Promise<{ ok: true; data: T } | { ok: false; message: string }> =>
@@ -3669,9 +3677,17 @@ function CashSale() {
         {err && <div className="note err" style={{ marginTop: 8 }}>{err}</div>}
         {done && <div className="note" style={{ marginTop: 8 }}>{done}{printId > 0 && <div style={{ marginTop: 6 }}><a className="btn small pri" href={`/admin/tickets?ids=${printId}`} target="_blank" rel="noreferrer">列印實體票</a> <span className="small muted">買方要拿實體票時按這裡（A4 一頁 4 張，每張有 QR，門口照樣掃）</span></div>}</div>}
         {list && list.length > 0 && <details style={{ marginTop: 10 }}><summary>現金購票紀錄（{list.length} 筆・合計 NT${list.filter((x) => x.status === 'paid').reduce((a, x) => a + x.amount, 0).toLocaleString('en-US')}）</summary>
-          <table className="tbl small" style={{ width: '100%' }}><tbody>
-            {list.map((x) => <tr key={x.no}><td className="mono">{x.no}</td><td>{x.name}<div className="muted">{x.seats.join('、')}</div></td><td style={{ textAlign: 'right' }}>NT${x.amount.toLocaleString('en-US')}</td><td>收款 {x.receiver}<div className="muted">{x.by}・{new Date(x.at).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</div></td><td>{x.status === 'paid' ? <>發票 {x.invoice}<div><a className="btn small" href={`/admin/tickets?ids=${x.orderId}`} target="_blank" rel="noreferrer">列印實體票</a></div></> : '已取消'}</td></tr>)}
-          </tbody></table></details>}
+          {list.map((x) => (
+            <div key={x.no} className="small" style={{ borderTop: '1px solid #e3e7ef', padding: '8px 0' }}>
+              <div><b>{x.name}</b>　<span className="mono">{x.no}</span>　<b>NT${x.amount.toLocaleString('en-US')}</b>　{x.status === 'paid' ? `發票 ${x.invoice}` : <span className="err-text">已取消</span>}</div>
+              <div className="muted">{x.seats.join('、')}・收款 {x.receiver}・{x.by} {new Date(x.at).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</div>
+              {x.status === 'paid' && <div className="row" style={{ gap: 6, marginTop: 4 }}>
+                <a className="btn small" href={`/admin/tickets?ids=${x.orderId}`} target="_blank" rel="noreferrer">列印實體票</a>
+                <input type="email" placeholder="重寄 QR 到這個 Email" value={resendTo[x.orderId] ?? ''} onChange={(e) => setResendTo((m) => ({ ...m, [x.orderId]: e.target.value }))} style={{ flex: '1 1 160px', minWidth: 0 }} />
+                <button className="btn small" disabled={busy || !(resendTo[x.orderId] ?? '').trim()} onClick={() => resend(x.orderId)}>重寄 QR</button>
+              </div>}
+            </div>
+          ))}</details>}
       </>}
     </div>
   );

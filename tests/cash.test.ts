@@ -5,7 +5,8 @@ import { createEvent, seedVenue } from '@/db/seed';
 import * as t from '@/db/schema';
 import { ensureFloor3 } from '@/lib/floor';
 import { presetFloor3 } from '@/lib/join';
-import { cashSale, cashSeatMap, listCash } from '@/lib/cash';
+import { cashResend, cashSale, cashSeatMap, listCash } from '@/lib/cash';
+import { editInvoiceBuyer } from '@/lib/einvoice';
 import { createVip } from '@/lib/vip';
 import { saveEinvConfig } from '@/lib/einvoice';
 import { salesOverview } from '@/lib/sales';
@@ -99,5 +100,26 @@ describe('現金購票（12-01）', () => {
     expect([f[0].holderName, f[0].entered, f[0].note]).toEqual(['陳小姐', null, expect.stringContaining('貴賓券')]);
     expect(await scan(db, tok, { serial: f[0].serial })).toMatchObject({ result: 'ok', manual: true });
     expect((await searchTickets(db, tok, `${sd.rowNo}排${parseInt(sd.seatNo, 10)}號`))[0].entered).not.toBeNull();
+  });
+
+  it('12-06：現金購票重寄 QR 到別的 Email（三樓也可）；待開發票可以改寄送 Email', async () => {
+    await saveEinvConfig(db, 'admin', { enabled: '1', mode: 'mock', timing: 'review' }, '網管測試');
+    const [sd] = await db.select({ id: t.venueSeat.id }).from(t.venueSeat).where(and(eq(t.venueSeat.floor, '3F'), eq(t.venueSeat.block, 'R2'))).limit(1);
+    const r = await cashSale(db, '網管', { ...base, seatIds: [sd.id], inv: { type: 'member', email: 'old@x.com' } });
+    expect(await msg(cashResend(db, '網管', r.orderId, 'bad'))).toContain('格式');
+    await cashResend(db, '網管', r.orderId, 'Buyer@X.com');
+    const ns = await db.select().from(t.notification).where(eq(t.notification.orderId, r.orderId));
+    expect(ns.map((n) => n.recipient)).toEqual(['me@example.com', 'buyer@x.com']);
+    const { html } = await ticketMail(db, r.orderId, ns[1].content);
+    expect(html).toContain('序號');
+    const [inv] = await db.select().from(t.invoice).where(eq(t.invoice.preorderId, r.preorderId));
+    expect(inv.status).toBe('pending');
+    expect(await msg(editInvoiceBuyer(db, inv.id, '網管', { invType: 'member', invCode: '', invTitle: '', email: 'x' }))).toContain('格式');
+    await editInvoiceBuyer(db, inv.id, '網管', { invType: 'member', invCode: '', invTitle: '', email: 'New@x.com' });
+    const [po] = await db.select().from(t.preorder).where(eq(t.preorder.id, r.preorderId));
+    expect(po.email).toBe('new@x.com');
+    // 不填 Email＝不改
+    await editInvoiceBuyer(db, inv.id, '網管', { invType: 'member', invCode: '', invTitle: '' });
+    expect((await db.select().from(t.preorder).where(eq(t.preorder.id, r.preorderId)))[0].email).toBe('new@x.com');
   });
 });

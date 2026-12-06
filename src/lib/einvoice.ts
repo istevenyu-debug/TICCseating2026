@@ -294,7 +294,7 @@ export async function issueBatch(db: Db, ids: number[], actor: string, force = f
 }
 
 /** 修改待開發票的對象（例：抬頭打錯），並重新核對 */
-export async function editInvoiceBuyer(db: Db, invoiceId: number, actor: string, v: { invType: string; invCode: string; invTitle: string }, post: EinvPost = realPost) {
+export async function editInvoiceBuyer(db: Db, invoiceId: number, actor: string, v: { invType: string; invCode: string; invTitle: string; email?: string }, post: EinvPost = realPost) {
   const { invProblem } = await import('./invoiceRules');
   const [inv] = await db.select().from(t.invoice).where(eq(t.invoice.id, invoiceId));
   if (!inv || !inv.preorderId) throw new BookingError('NOT_FOUND', '找不到這張發票');
@@ -303,8 +303,13 @@ export async function editInvoiceBuyer(db: Db, invoiceId: number, actor: string,
   const title = v.invType === 'company' ? v.invTitle.trim() : '';
   const p = invProblem(v.invType, code, title);
   if (p) throw new BookingError('INVALID', p);
-  const [po] = await db.update(t.preorder).set({ invType: v.invType, invCode: code, invTitle: title }).where(eq(t.preorder.id, inv.preorderId)).returning();
-  return recheckInvoice(db, invoiceId, actor, post, `修改發票對象為 ${invDesc(po.invType, po.invCode, po.invTitle, po.email)}`);
+  // 發票寄送 Email（12-06：現金購票等不在「四」的訂單也能改）；空白＝不改
+  const email = (v.email ?? '').trim().toLowerCase();
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new BookingError('INVALID', '發票 Email 格式不對');
+  const [old] = await db.select({ email: t.preorder.email }).from(t.preorder).where(eq(t.preorder.id, inv.preorderId));
+  if (v.invType === 'member' && !(email || old?.email)) throw new BookingError('INVALID', '存 Email 載具要填發票寄送 Email');
+  const [po] = await db.update(t.preorder).set({ invType: v.invType, invCode: code, invTitle: title, ...(email ? { email } : {}) }).where(eq(t.preorder.id, inv.preorderId)).returning();
+  return recheckInvoice(db, invoiceId, actor, post, `修改發票對象為 ${invDesc(po.invType, po.invCode, po.invTitle, po.email)}${email && email !== (old?.email ?? '').toLowerCase() ? `；Email ${old?.email || '（空白）'} → ${email}` : ''}`);
 }
 
 /** 重新核對（例：網路恢復後、人工確認過資料） */
