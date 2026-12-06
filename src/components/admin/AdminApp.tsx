@@ -3753,7 +3753,7 @@ function CashSale() {
 }
 
 /* ---------- 演出前提醒信（12-02）：一早寄給所有有 Email 的人，不附 QR ---------- */
-type RemView = { at: string; text: string; scheduled: boolean; firedAt?: string; count?: number; orders: number; heads: number; noEmail: number; lost: number; result: { sent: number; queued: number; failed: number } | null };
+type RemView = { at: string; text: string; scheduled: boolean; firedAt?: string; count?: number; orders: number; heads: number; noEmail: number; lost: number; skipHonor?: number; sample?: { name: string; html: string }; result: { sent: number; queued: number; failed: number } | null };
 function ShowReminder() {
   const { st, setMsg } = useAdmin();
   const [v, setV] = useState<RemView | null>(null);
@@ -3786,13 +3786,13 @@ function ShowReminder() {
   return (
     <div className="card">
       <h2>演出前提醒信（不附 QR）</h2>
-      <p className="small muted" style={{ marginTop: 0 }}>寄給所有有 Email 的人：已確認的訂單一筆一封（付費、VIP、公益、網紅、現金購票…，信裡有「我找得到 QR／我找不到 QR，請幫我重寄」按鈕，按找不到的會在票卡頁變紅），加上揪團負責人（沒按鈕）。</p>
-      <p className="small" style={{ margin: '0 0 6px' }}>收件人：訂單 <b>{v.orders}</b> 封＋揪團負責人 <b>{v.heads}</b> 封{v.noEmail ? `・沒有 Email 的訂單 ${v.noEmail} 筆不會寄` : ''}{v.lost ? <>・<b style={{ color: '#b42318' }}>已有 {v.lost} 筆按了找不到 QR</b></> : ''}</p>
+      <p className="small muted" style={{ marginTop: 0 }}>寄給有 Email 的訂單（感恩、單賣、現金購票、VIP、公益、網紅…）一筆一封，加上揪團負責人。<b>尊榮席不寄</b>（同一人有感恩席的那筆照寄）。信裡沒有按鈕、不提找不到 QR。</p>
+      <p className="small" style={{ margin: '0 0 6px' }}>收件人：訂單 <b>{v.orders}</b> 封＋揪團負責人 <b>{v.heads}</b> 封{v.skipHonor ? `・排除尊榮席 ${v.skipHonor} 筆` : ''}{v.noEmail ? `・沒有 Email 的訂單 ${v.noEmail} 筆不會寄` : ''}</p>
       {v.firedAt
         ? <div className="note">已在 {tw(v.firedAt)} 寄出 {v.count ?? 0} 封{v.result ? `：已寄 ${v.result.sent}・寄送中 ${v.result.queued}・失敗 ${v.result.failed}` : ''}。</div>
         : <>
           <label className="f">寄出時間（台北）<input type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} /></label>
-          <label className="f">內容（一行一段；稱呼「○○ 您好」和按鈕系統會自動加）<textarea rows={7} value={text} onChange={(e) => setText(e.target.value)} style={{ width: '100%' }} /></label>
+          <label className="f">內容（一行一段；稱呼「○○ 您好」系統會自動加）<textarea rows={7} value={text} onChange={(e) => setText(e.target.value)} style={{ width: '100%' }} /></label>
           <div className="row" style={{ gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
             <button className="btn" disabled={busy || !dirty} onClick={() => save()}>儲存</button>
             {v.scheduled
@@ -3800,8 +3800,12 @@ function ShowReminder() {
               : <button className="btn pri" disabled={busy} onClick={() => save({ scheduled: true }, `已排定 ${tw(new Date(`${at}:00+08:00`).toISOString())} 寄出`)}>排定寄出</button>}
             <span className={`small${v.scheduled ? ' ok-text' : ' muted'}`}>{v.scheduled ? `✔ 已排定 ${tw(v.at)} 自動寄出（到時間前都能改、能取消）` : '還沒排定'}</span>
           </div>
+          {v.sample && <details style={{ marginTop: 8 }} open>
+            <summary className="small"><b>實際會收到的信</b>（以第一位收件人 {v.sample.name} 為例；改了內容要先按「儲存」才會更新）</summary>
+            <iframe title="提醒信預覽" srcDoc={v.sample.html} style={{ width: '100%', height: 520, border: '1px solid #ddd', borderRadius: 8, marginTop: 6, background: '#fff' }} />
+          </details>}
           <div className="row" style={{ gap: 6, marginTop: 8 }}>
-            <input type="email" placeholder="先寄一封給自己看" value={to} onChange={(e) => setTo(e.target.value)} style={{ flex: '1 1 200px' }} />
+            <input type="email" placeholder="寄一封一模一樣的給自己看" value={to} onChange={(e) => setTo(e.target.value)} style={{ flex: '1 1 200px' }} />
             <button className="btn" disabled={busy || !to.trim()} onClick={test}>試寄</button>
           </div>
         </>}

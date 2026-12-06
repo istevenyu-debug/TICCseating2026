@@ -9,6 +9,7 @@ import type { Db } from '@/db/client';
 import * as t from '@/db/schema';
 import { BookingError } from './booking';
 import { receiptUrl } from './vipCard';
+import { reminderMail } from './notify';
 
 const KEY = 'reminder.show';
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -21,10 +22,10 @@ async function ev0(db: Db) {
 }
 const twDate = (d: Date, o: Intl.DateTimeFormatOptions) => d.toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false, ...o });
 
-/** 12-05 使用者：不再請負責人重寄 QR（收信的多半是群主，不是持票人）；當天由 2、3 樓處理台打電話跟購票人確認 */
+/** 12-05 曾加的「找不到 QR」說明；12-07 使用者：提醒信完全不提這件事 */
 export const NOQR_LINE = '若當天找不到 QR code，請告訴驗票人員購票人（群主）的姓名或手機，我們會先打電話向購票人確認後協助入場。';
-/** 舊版內容裡「請按按鈕、負責人重寄」那一行換成新說法 */
-export const fixNoQr = (text: string) => text.replace(/找不到我們寄給您的 QR code？[^\n]*/g, NOQR_LINE);
+/** 已存的內容裡關於「找不到 QR」的那一行（舊的按鈕說法、12-05 的說法）都拿掉 */
+export const fixNoQr = (text: string) => text.split('\n').filter((x) => !/找不到我們寄給您的 QR code？/.test(x) && x.trim() !== NOQR_LINE && !/^若當天找不到 QR ?code/.test(x.trim())).join('\n');
 
 export function defaultText(showAt: Date) {
   const when = twDate(showAt, { year: 'numeric', month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit' });
@@ -33,7 +34,6 @@ export function defaultText(showAt: Date) {
     '地點：台北國際會議中心 大會堂（台北市信義路五段 1 號）',
     '入場請出示入場 QR code（手機畫面或印出來的都可以），每個 QR code 只能入場一次。',
     '持「年代售票」票券的朋友：入場時請打開年代售票 APP 出示 QR code。',
-    NOQR_LINE,
   ].join('\n');
 }
 
@@ -42,17 +42,22 @@ export async function getReminder(db: Db): Promise<ReminderCfg> {
   const [r] = await db.select().from(t.appSetting).where(eq(t.appSetting.key, KEY));
   const dflt: ReminderCfg = { at: new Date(new Date(`${twDate(new Date(ev.showAt.getTime() - 86400_000), { year: 'numeric', month: '2-digit', day: '2-digit' }).replace(/\//g, '-')}T07:00:00+08:00`).getTime()).toISOString(), text: defaultText(ev.showAt), scheduled: false };
   if (!r) return dflt;
-  try { return { ...dflt, ...(JSON.parse(r.value) as Partial<ReminderCfg>) }; } catch { return dflt; }
+  try { const v = { ...dflt, ...(JSON.parse(r.value) as Partial<ReminderCfg>) }; return { ...v, text: fixNoQr(v.text) }; } catch { return dflt; }
 }
 async function put(db: Db, v: ReminderCfg) {
   const value = JSON.stringify(v);
   await db.insert(t.appSetting).values({ key: KEY, value }).onConflictDoUpdate({ target: t.appSetting.key, set: { value } });
 }
 
-/** 收件人：訂單一筆一封（有確認收到／找不到按鈕）；揪團負責人（Email 沒在訂單裡的）一人一封 */
+/** 收件人：訂單一筆一封；揪團負責人（Email 沒在訂單裡的）一人一封。
+ *  12-07 使用者：尊榮席的訂單不寄（同一人有感恩席的那筆照寄） */
 export async function reminderRecipients(db: Db) {
   const ev = await ev0(db);
-  const os = await db.select({ id: t.orders.id, name: t.orders.buyerName, email: t.orders.buyerEmail }).from(t.orders).where(and(eq(t.orders.eventId, ev.id), eq(t.orders.status, 'paid')));
+  const combos = await db.select({ id: t.combo.id, name: t.combo.name }).from(t.combo).where(eq(t.combo.eventId, ev.id));
+  const honor = new Set(combos.filter((c) => /尊榮/.test(c.name)).map((c) => c.id));
+  const all = await db.select({ id: t.orders.id, name: t.orders.buyerName, email: t.orders.buyerEmail, vip: t.orders.vip, comboId: t.orders.comboId }).from(t.orders).where(and(eq(t.orders.eventId, ev.id), eq(t.orders.status, 'paid')));
+  const os = all.filter((o) => o.vip || !honor.has(o.comboId));
+  const skipHonor = all.length - os.length;
   const orders = os.filter((o) => o.email && EMAIL.test(o.email.trim())).map((o) => ({ orderId: o.id, name: o.name ?? '', email: o.email!.trim().toLowerCase() }));
   const have = new Set(orders.map((o) => o.email));
   const regs = await db.select({ name: t.joinReg.headName, email: t.joinReg.email }).from(t.joinReg).where(and(eq(t.joinReg.eventId, ev.id), eq(t.joinReg.status, 'approved')));
@@ -63,7 +68,7 @@ export async function reminderRecipients(db: Db) {
     have.add(e); heads.push({ orderId: null, name: r.name, email: e });
   }
   const noEmail = os.length - orders.length;
-  return { orders, heads, noEmail };
+  return { orders, heads, noEmail, skipHonor };
 }
 
 function content(evName: string, name: string, text: string, url: string) {
@@ -93,13 +98,23 @@ export async function saveReminder(db: Db, actor: string, v: { at?: string; text
   return next;
 }
 
-/** 寄一封給自己看（用第一筆訂單的樣子，按鈕連到那一筆；不會記成那一筆的回覆） */
-export async function testReminder(db: Db, actor: string, to: string, base: string) {
-  const e = to.trim().toLowerCase();
-  if (!EMAIL.test(e)) throw new BookingError('INVALID', 'Email 格式不對');
+/** 實際會寄的那一封（第一位收件人）：後台預覽、試寄都用它，不另外特製 */
+export async function reminderSample(db: Db) {
   const ev = await ev0(db);
   const cfg = await getReminder(db);
-  await db.insert(t.notification).values({ channel: 'email', template: 'show_reminder', recipient: e, content: content(ev.name, '（試寄）', fixNoQr(cfg.text), '') });
+  const { orders, heads } = await reminderRecipients(db);
+  const first = orders[0] ?? heads[0];
+  const name = first?.name || '王小明';
+  return { name, email: first?.email ?? '', content: content(ev.name, name, fixNoQr(cfg.text), '') };
+}
+
+/** 寄一封給自己看：內容和實際寄出的一模一樣（第一位收件人的那封） */
+export async function testReminder(db: Db, actor: string, to: string, base: string) {
+  void base;
+  const e = to.trim().toLowerCase();
+  if (!EMAIL.test(e)) throw new BookingError('INVALID', 'Email 格式不對');
+  const smp = await reminderSample(db);
+  await db.insert(t.notification).values({ channel: 'email', template: 'show_reminder', recipient: e, content: smp.content });
   await db.insert(t.auditLog).values({ actor, action: 'reminder_test', target: KEY, detail: JSON.stringify({ to: e }) });
   return { to: e };
 }
@@ -129,11 +144,13 @@ export async function tickReminder(db: Db, base: string, now = new Date()) {
 /** 後台看：設定、收件人數、寄送結果 */
 export async function reminderView(db: Db) {
   const cfg = await getReminder(db);
-  const { orders, heads, noEmail } = await reminderRecipients(db);
+  const { orders, heads, noEmail, skipHonor } = await reminderRecipients(db);
+  const sample = await reminderSample(db);
   const sent = cfg.firedAt ? await db.select({ status: t.notification.status }).from(t.notification).where(eq(t.notification.template, 'show_reminder')) : [];
   const lostN = orders.length ? (await db.select({ key: t.appSetting.key }).from(t.appSetting).where(inArray(t.appSetting.key, orders.map((o) => `vcl.${o.orderId}`)))).length : 0;
   return {
-    ...cfg, orders: orders.length, heads: heads.length, noEmail, lost: lostN,
+    ...cfg, orders: orders.length, heads: heads.length, noEmail, lost: lostN, skipHonor,
+    sample: { name: sample.name, html: reminderMail(sample.content).html },
     result: cfg.firedAt ? { sent: sent.filter((x) => x.status === 'sent').length, queued: sent.filter((x) => x.status === 'queued').length, failed: sent.filter((x) => x.status === 'failed').length } : null,
   };
 }

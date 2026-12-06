@@ -73,12 +73,14 @@ describe('尊榮／感恩付費票卡（12-02）', () => {
     expect(await msg(vipCardBook(db, code, token, { seats: [{ seatId: '6-1', name: '某' }] }, at(7)))).toContain('付費的票');
   });
 
-  it('演出前提醒信：排定、到時間一次寄出（訂單有回覆按鈕、揪團負責人沒有），只寄一次；信裡不附 QR、有年代 APP 提醒', async () => {
-    const a = await paid('尊榮席（1+2）', ['1-1', '1-2', '1-3'], '王董', 'wang@x.com');
+  it('演出前提醒信：排定、到時間一次寄出、只寄一次；尊榮席不寄、感恩席照寄；不提找不到 QR；預覽＝實寄；不附 QR、有年代 APP 提醒', async () => {
+    // 12-07：尊榮席不寄；感恩席照寄（同一人也一樣）
+    await paid('尊榮席（1+2）', ['1-1', '1-2', '1-3'], '王董', 'wang@x.com');
+    const a = await paid('感恩席（10+2）', ['5-1', '5-2', '5-3', '5-4', '5-5', '5-6', '5-7', '5-8', '5-9', '5-10', '5-11', '5-12'], '王董', 'wang@x.com');
     await db.insert(t.joinReg).values({ eventId: evId, groupName: '甲群', headName: '群主甲', headPhone: '0911000111', email: 'head@x.com', status: 'approved' } as typeof t.joinReg.$inferInsert);
     await db.insert(t.joinReg).values({ eventId: evId, groupName: '乙群', headName: '群主乙', headPhone: '0911000222', email: 'wang@x.com', status: 'approved' } as typeof t.joinReg.$inferInsert);
     const r = await reminderRecipients(db);
-    expect([r.orders.length, r.heads.map((h) => h.email)]).toEqual([1, ['head@x.com']]);
+    expect([r.orders.length, r.heads.map((h) => h.email), r.skipHonor]).toEqual([1, ['head@x.com'], 1]);
     const cfg = await getReminder(db);
     expect(new Date(cfg.at).toISOString()).toBe(new Date('2026-12-08T07:00:00+08:00').toISOString());
     expect(cfg.text).toContain('年代售票 APP');
@@ -88,9 +90,12 @@ describe('尊榮／感恩付費票卡（12-02）', () => {
     expect(await tickReminder(db, BASE, new Date('2026-12-08T07:01:00+08:00'))).toBe(0);
     const ns = await db.select().from(t.notification).where(eq(t.notification.template, 'show_reminder'));
     const mine = ns.find((n) => n.orderId === a)!;
-    // 12-05c：不再有「找不到 QR」按鈕，改成請驗票人員打電話給購票人
+    // 12-07：不再有「找不到 QR」按鈕，也完全不提找不到 QR
     expect(mine.content).not.toContain('/vr/');
-    expect(mine.content).toContain('先打電話向購票人確認');
+    expect(mine.content).not.toContain('找不到');
+    // 預覽／試寄＝實際那一封
+    const { reminderSample } = await import('@/lib/reminder');
+    expect((await reminderSample(db)).content).toBe(mine.content);
     const head = ns.find((n) => n.recipient === 'head@x.com')!;
     expect(head.content).not.toContain('回覆：');
     const { html } = reminderMail(mine.content);
