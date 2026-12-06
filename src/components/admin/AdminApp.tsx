@@ -3264,7 +3264,7 @@ function VipImport() {
 
 /** 公益劃位專屬連結：一個單位一條，負責人從「保留：公益」座位池選 N 席並填姓名職稱 */
 /** 查 QR（12-07）：打姓名、手機、訂單編號 → 直接看 QR。只看，不寄信、不改 Email */
-type QrHit = { serial: string; value: string; label: string; holder: string; buyer: string; phone: string; plan: string; entered: string | null; paper?: string };
+type QrHit = { serial: string; value: string; label: string; holder: string; buyer: string; phone: string; plan: string; entered: string | null; paper?: string; event: string; showAt: string };
 function QrLookup() {
   const { st } = useAdmin();
   const [q, setQ] = useState('');
@@ -3309,6 +3309,9 @@ function QrLookup() {
             <div>{show.hit.holder || '（未填名）'}</div>
             <img src={show.img} alt="入場 QR" style={{ width: 300, height: 300, margin: '10px auto', display: 'block' }} />
             <div className="mono small">{show.hit.serial}</div>
+            <div style={{ marginTop: 8, fontWeight: 700 }}>{show.hit.event}</div>
+            <div className="small">{(() => { const d = new Date(show.hit.showAt); const p = (k: Intl.DateTimeFormatOptions) => d.toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', ...k });
+              return `${p({ year: 'numeric' }).replace('年', '')}/${p({ month: 'numeric' }).replace('月', '')}/${p({ day: 'numeric' }).replace('日', '')}（${p({ weekday: 'short' }).replace('週', '')}）${p({ hour: '2-digit', minute: '2-digit', hour12: false })}`; })()}・台北國際會議中心 大會堂</div>
             {show.hit.entered && <div className="err-text small">已入場</div>}
             <button className="btn" style={{ marginTop: 10 }} onClick={() => setShow(null)}>關閉</button>
           </div>

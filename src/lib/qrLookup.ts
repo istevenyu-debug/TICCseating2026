@@ -10,7 +10,7 @@ import { ticketData } from './admin';
 import { giftCheckRows } from './joinGift';
 import { qrSecret, qrValue } from './qr';
 
-export type QrHit = { serial: string; value: string; label: string; holder: string; buyer: string; phone: string; plan: string; entered: string | null; paper?: string };
+export type QrHit = { serial: string; value: string; label: string; holder: string; buyer: string; phone: string; plan: string; entered: string | null; paper?: string; event: string; showAt: string };
 
 export async function lookupQr(db: Db, actor: string, q: string): Promise<QrHit[]> {
   const k = q.trim();
@@ -30,18 +30,18 @@ export async function lookupQr(db: Db, actor: string, q: string): Promise<QrHit[
   const buyers = ids.length ? await db.select({ id: t.orders.id, name: t.orders.buyerName, phone: t.orders.buyerPhone, vip: t.orders.vip, cat: t.orders.vipCat }).from(t.orders).where(or(...ids.map((i) => eq(t.orders.id, i)))) : [];
   const done = await db.select({ serial: t.checkin.serial, at: t.checkin.at }).from(t.checkin).where(eq(t.checkin.eventId, ev.id));
   const at = (s: string) => done.find((d) => d.serial === s)?.at.toISOString() ?? null;
-  const ours: QrHit[] = tickets.map((x) => {
+  const ours: Omit<QrHit, 'event' | 'showAt'>[] = tickets.map((x) => {
     const b = buyers.find((o) => o.id === x.orderId);
     return { serial: x.serial, value: qrValue(secret, x.serial), label: x.label, holder: x.holderName, buyer: b?.name ?? '', phone: b?.phone ?? '',
       plan: b?.vip ? (b.cat || '招待') : [x.comboName, x.zoneName].filter(Boolean).join('・'), entered: at(x.serial) };
   });
   const gifts = (await giftCheckRows(db, ev.id)).filter((x) => x.holderName.includes(k) || x.headName.includes(k) || x.group.includes(k)
     || (kd.length >= 3 && x.headPhone.includes(kd)) || (x.serial && x.serial.includes(k.toUpperCase()))).slice(0, 30);
-  const giftHits: QrHit[] = gifts.map((x) => ({
+  const giftHits: Omit<QrHit, 'event' | 'showAt'>[] = gifts.map((x) => ({
     serial: x.serial, value: x.serial ? qrValue(secret, x.serial) : '', label: `三樓 ${x.label}`, holder: x.holderName, buyer: `群主 ${x.headName}`, phone: x.headPhone,
     plan: `揪團贈席・${x.group}`, entered: x.serial ? at(x.serial) : null, ...(x.serial ? {} : { paper: x.paper || '紙本' }),
   }));
-  const out = [...ours, ...giftHits].slice(0, 60);
+  const out = [...ours, ...giftHits].slice(0, 60).map((h) => ({ ...h, event: ev.name, showAt: ev.showAt.toISOString() }));
   await db.insert(t.auditLog).values({ actor, action: 'qr_lookup', target: 'qr', detail: JSON.stringify({ q: k, n: out.length }) });
   return out;
 }
