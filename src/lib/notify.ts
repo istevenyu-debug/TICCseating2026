@@ -261,7 +261,7 @@ function partsOf(text: string) {
   return { ev, url, greet, paras };
 }
 
-export function mailLayout(o: { ev: string; title: string; greet?: string; lead?: string; paras: string[]; url?: string; button?: string; extraHtml?: string; note?: string; fromName?: string }) {
+export function mailLayout(o: { ev: string; title: string; greet?: string; lead?: string; paras: string[]; url?: string; button?: string; extraHtml?: string; note?: string; fromName?: string; bare?: boolean }) {
   const C = { ink: '#1f2a44', muted: '#6b7488', line: '#e3e7ef', brand: '#7a5a1e', bg: '#f6f3ec', btn: '#8a6a2a' };
   // 「您選的座位：A、B、C。」這類清單：拆成一行一個，方便核對
   const p = (x: string) => {
@@ -291,7 +291,7 @@ export function mailLayout(o: { ev: string; title: string; greet?: string; lead?
     ${o.extraHtml ?? ''}
   </td></tr>
   <tr><td style="padding:14px 28px 22px;border-top:1px solid ${C.line};font-size:12px;line-height:1.7;color:${C.muted}">
-    ${o.note ? `${esc(o.note)}<br>` : ''}本信由劃位系統自動寄出。如有問題，請直接回覆本信或聯繫主辦單位。${o.fromName ? `<br>${esc(o.fromName)} 敬上` : ''}
+    ${o.note ? `${esc(o.note)}<br>` : ''}${o.bare ? '' : '本信由劃位系統自動寄出。如有問題，請直接回覆本信或聯繫主辦單位。'}${o.fromName ? `${o.bare ? '' : '<br>'}${esc(o.fromName)} 敬上` : ''}
   </td></tr>
 </table></td></tr></table></body></html>`;
 }
@@ -313,7 +313,7 @@ export function reminderMail(text: string, fromName = ''): MailExtra {
   const greet = lines.shift() ?? '';
   const ri = lines.findIndex((x) => x.startsWith('回覆：'));
   const url = ri >= 0 ? lines.splice(ri, 1)[0].slice(3).trim() : undefined;
-  return { html: mailLayout({ ev, title: '演出提醒', greet, paras: lines, url, button: url ? '回覆：找得到／找不到 QR' : undefined, note: '這封信只是提醒，不含入場 QR code。', fromName }) };
+  return { html: mailLayout({ ev, title: '演出提醒', greet, paras: lines, url, button: url ? '回覆：找得到／找不到 QR' : undefined, fromName, bare: true }) }; // 12-07 使用者：刪掉「只是提醒、不含 QR」「本信由劃位系統自動寄出」兩句
 }
 
 /** 劃位連結信 */

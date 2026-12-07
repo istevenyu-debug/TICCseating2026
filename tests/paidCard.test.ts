@@ -100,7 +100,8 @@ describe('尊榮／感恩付費票卡（12-02）', () => {
     expect(head.content).not.toContain('回覆：');
     const { html } = reminderMail(mine.content);
     expect(html).not.toContain('回覆：');
-    expect(html).toContain('不含入場 QR code');
+    expect(html).not.toContain('不含入場 QR code');
+    expect(html).not.toContain('本信由劃位系統自動寄出');
     expect(await msg(saveReminder(db, '網管', { text: '改' }))).toContain('已在');
   });
 });
