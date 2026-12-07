@@ -5,7 +5,7 @@ import { createEvent, seedVenue } from '@/db/seed';
 import * as t from '@/db/schema';
 import { ensureFloor3 } from '@/lib/floor';
 import { presetFloor3 } from '@/lib/join';
-import { cashResend, cashSale, cashSeatMap, listCash } from '@/lib/cash';
+import { cashCancel, cashResend, cashSale, cashSeatMap, listCash } from '@/lib/cash';
 import { editInvoiceBuyer } from '@/lib/einvoice';
 import { createVip } from '@/lib/vip';
 import { saveEinvConfig } from '@/lib/einvoice';
@@ -121,5 +121,21 @@ describe('現金購票（12-01）', () => {
     // 不填 Email＝不改
     await editInvoiceBuyer(db, inv.id, '網管', { invType: 'member', invCode: '', invTitle: '' });
     expect((await db.select().from(t.preorder).where(eq(t.preorder.id, r.preorderId)))[0].email).toBe('new@x.com');
+  });
+
+  it('12-07：刪除現金購票，座位放回可售、可重劃；已開立發票要先作廢', async () => {
+    const r = await cashSale(db, '網管', { ...base, seatIds: ['5-1', '5-2'] });
+    expect(await msg(cashCancel(db, '網管', r.orderId, ' '))).toContain('原因');
+    expect(await cashCancel(db, '網管', r.orderId, '劃錯重開')).toMatchObject({ freed: 2 });
+    expect(await msg(cashCancel(db, '網管', r.orderId, '再刪'))).toContain('已經刪除');
+    const es = await db.select().from(t.eventSeat).where(inArray(t.eventSeat.seatId, ['5-1', '5-2']));
+    expect(es.map((x) => x.status)).toEqual(['free', 'free']);
+    expect((await listCash(db)).find((x) => x.no === r.orderNo)?.status).toBe('cancelled');
+    const r2 = await cashSale(db, '網管', { ...base, seatIds: ['5-1'] });
+    expect(r2.seats).toBeTruthy();
+    await saveEinvConfig(db, 'admin', { enabled: '1', mode: 'mock', timing: 'auto' }, '網管測試');
+    const r3 = await cashSale(db, '網管', { ...base, seatIds: ['5-3'], inv: { type: 'member', email: 'a@x.com' } });
+    expect(r3.invoice?.status).toBe('issued');
+    expect(await msg(cashCancel(db, '網管', r3.orderId, '劃錯'))).toContain('作廢');
   });
 });

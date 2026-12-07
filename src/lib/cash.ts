@@ -10,7 +10,7 @@ import { randomInt } from 'node:crypto';
 import { and, eq, inArray } from 'drizzle-orm';
 import type { Db } from '@/db/client';
 import * as t from '@/db/schema';
-import { BookingError, type ViewSeatStatus } from './booking';
+import { BookingError, freeSeatsOf, type ViewSeatStatus } from './booking';
 import { seatLabel } from './layout';
 import { isGearUsage } from './gear';
 import { takeSeats } from './vip';
@@ -182,4 +182,29 @@ export async function cashResend(db: Db, actor: string, orderId: number, to: str
   });
   await db.insert(t.auditLog).values({ actor, action: 'cash_resend', target: `order:${o.id}`, detail: JSON.stringify({ orderNo: o.orderNo, to: mail }) });
   return { to: mail, orderNo: o.orderNo };
+}
+
+/** 現金購票刪除（12-07）：取消訂單、座位放回可售、QR 失效；已開立的發票要先作廢 */
+export async function cashCancel(db: Db, actor: string, orderId: number, reason: string) {
+  const why = reason.trim();
+  if (why.length < 2) throw new BookingError('INVALID', '請填刪除原因');
+  const ev = await ev0(db);
+  return db.transaction(async (tx) => {
+    const [o] = await tx.select().from(t.orders).where(and(eq(t.orders.id, orderId), eq(t.orders.eventId, ev.id))).for('update');
+    const [po] = o ? await tx.select().from(t.preorder).where(and(eq(t.preorder.linkId, o.linkId), eq(t.preorder.source, 'cash'))) : [];
+    if (!o || !po) throw new BookingError('NOT_FOUND', '找不到這筆現金購票');
+    if (o.status !== 'paid') throw new BookingError('INVALID', '這筆已經刪除了');
+    const issued = await tx.select({ no: t.invoice.invoiceNo }).from(t.invoice).where(and(eq(t.invoice.preorderId, po.id), eq(t.invoice.status, 'issued')));
+    if (issued.length) throw new BookingError('INVALID', `這筆已開立發票（${issued.map((x) => x.no).join('、')}），請先到「十、電子發票」作廢，再刪除。`);
+    await tx.update(t.invoice).set({ status: 'void' }).where(and(eq(t.invoice.preorderId, po.id), inArray(t.invoice.status, ['pending', 'failed'])));
+    const seats = await tx.select({ seatId: t.orderSeat.seatId }).from(t.orderSeat).where(eq(t.orderSeat.orderId, o.id));
+    await tx.update(t.orders).set({ status: 'cancelled', closedReason: 'admin_cancel', holdUntil: null }).where(eq(t.orders.id, o.id));
+    await freeSeatsOf(tx, [o.id]);
+    await tx.delete(t.notification).where(and(eq(t.notification.orderId, o.id), eq(t.notification.status, 'queued')));
+    await tx.update(t.inviteLink).set({ status: 'disabled' }).where(eq(t.inviteLink.id, o.linkId));
+    const stamp = new Date().toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+    await tx.update(t.preorder).set({ status: 'cancelled', note: `${po.note ? `${po.note}\n` : ''}${stamp} ${actor} 刪除：${why}`.slice(-1000) }).where(eq(t.preorder.id, po.id));
+    await tx.insert(t.auditLog).values({ actor, action: 'cash_cancel', target: `order:${o.id}`, detail: JSON.stringify({ orderNo: o.orderNo, reason: why, seats: seats.map((s) => s.seatId), amount: o.amount }) });
+    return { orderNo: o.orderNo, freed: seats.length };
+  });
 }

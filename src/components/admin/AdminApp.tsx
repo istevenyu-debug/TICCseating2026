@@ -3735,16 +3735,18 @@ function CashSale() {
         </div>
         {err && <div className="note err" style={{ marginTop: 8 }}>{err}</div>}
         {done && <div className="note" style={{ marginTop: 8 }}>{done}{printId > 0 && <div style={{ marginTop: 6 }}><a className="btn small pri" href={`/admin/tickets?ids=${printId}`} target="_blank" rel="noreferrer">列印實體票</a> <span className="small muted">買方要拿實體票時按這裡（A4 一頁 4 張，每張有 QR，門口照樣掃）</span></div>}</div>}
-        {list && list.length > 0 && <details style={{ marginTop: 10 }}><summary>現金購票紀錄（{list.length} 筆・合計 NT${list.filter((x) => x.status === 'paid').reduce((a, x) => a + x.amount, 0).toLocaleString('en-US')}）</summary>
+        {list && list.length > 0 && <details style={{ marginTop: 10 }}><summary>現金購票紀錄（{list.filter((x) => x.status === 'paid').length} 筆・合計 NT${list.filter((x) => x.status === 'paid').reduce((a, x) => a + x.amount, 0).toLocaleString('en-US')}）</summary>
           {list.map((x) => (
             <div key={x.no} className="small" style={{ borderTop: '1px solid #e3e7ef', padding: '8px 0' }}>
-              <div><b>{x.name}</b>　<span className="mono">{x.no}</span>　<b>NT${x.amount.toLocaleString('en-US')}</b>　{x.status === 'paid' ? `發票 ${x.invoice}` : <span className="err-text">已取消</span>}</div>
+              <div><b>{x.name}</b>　<span className="mono">{x.no}</span>　<b>NT${x.amount.toLocaleString('en-US')}</b>　{x.status === 'paid' ? `發票 ${x.invoice}` : <span className="err-text">已刪除</span>}</div>
               <div className="muted">{x.seats.join('、')}・收款 {x.receiver}・{x.by} {new Date(x.at).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</div>
               {x.status === 'paid' && <div className="row" style={{ gap: 6, marginTop: 4 }}>
                 <a className="btn small" href={`/admin/tickets?ids=${x.orderId}`} target="_blank" rel="noreferrer">列印實體票</a>
                 <input type="email" placeholder="重寄 QR 到這個 Email" value={resendTo[x.orderId] ?? ''} onChange={(e) => setResendTo((m) => ({ ...m, [x.orderId]: e.target.value }))} style={{ flex: '1 1 160px', minWidth: 0 }} />
                 <button className="btn small" disabled={busy || !(resendTo[x.orderId] ?? '').trim()} onClick={() => resend(x.orderId)}>重寄 QR</button>
               </div>}
+              {x.status === 'paid' && <div style={{ marginTop: 4 }}><ReasonCancel label="刪除這筆（座位放回可售）" go="確定刪除" hint="座位放回可售、這筆的 QR 失效，不會寄信給買方。發票已開立的要先到「十、電子發票」作廢。刪除後可重新劃位。"
+                onGo={async (reason) => { setErr(''); const r = await post<{ orderNo: string; freed: number }>({ action: 'cash.cancel', orderId: x.orderId, reason }); if (r.ok) { setMsg({ kind: 'ok', text: `已刪除 ${r.data.orderNo}，${r.data.freed} 席放回可售` }); await refresh(); await act({ action: 'cash.list' }); } else setErr(r.message); }} /></div>}
             </div>
           ))}</details>}
       </>}
