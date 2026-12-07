@@ -293,7 +293,10 @@ export async function salesOverview(db: Db, now = new Date()) {
     mapRow(eraRow('4F', '4F（28–41 排）')),
     mapRow(eraRow('5F', '5F（42–55 排）')),
     ...(byKey.has('包廂') ? [{ ...eraRow('包廂', '包廂（B1–B35）'), note: '' }] : []), // 包廂不賣：名單裡有包廂票才顯示
-    ...[...byKey.keys()].filter((k) => !['3F', '4F', '5F', '包廂'].includes(k)).map((k) => ({ ...eraRow(k, `${k}（年代）`), note: '樓層看不出來' })),
+    ...[...byKey.keys()].filter((k) => !['3F', '4F', '5F', '包廂'].includes(k)).map((k) => /輪椅/.test(k)
+      // 輪椅席（12-07）：年代名單沒有樓層、排號；總席數就用賣出張數（不另算尚可售），也算應入場
+      ? { ...eraRow(k, `${k}（年代）`), total: byKey.get(k)!.sold, left: 0, note: '年代名單沒有樓層，總席數＝賣出張數' }
+      : { ...eraRow(k, `${k}（年代）`), note: '樓層看不出來' }),
   ];
   const known = hall.filter((h) => h.total !== null);
   const hallSum = { total: known.reduce((a, h) => a + (h.total ?? 0), 0), sold: hall.reduce((a, h) => a + h.sold, 0), left: known.reduce((a, h) => a + (h.left ?? 0), 0) };
@@ -380,7 +383,9 @@ async function reconcile(db: Db, ev: typeof t.event.$inferSelect, d: {
     const diff = (h?.sold ?? 0) - e;
     rows.push({ area: `年代 ${f}`, sold: h?.sold ?? 0, expected: e, items: diff === 0 ? [] : [{ why: h?.note ? `已售用年代座位圖截圖（${h.note}），應入場用年代售出名單張數；兩份資料差 ${Math.abs(diff)} 張（名單比座位圖${diff > 0 ? '少' : '多'}）。重新上傳最新的年代名單和座位圖就會一致` : '已售和應入場都用年代名單，不應該不同', n: Math.abs(diff), list: [] }] });
   }
-  const other = sold.filter((x) => !['3F', '4F', '5F'].includes(eraFloorOf(x.floor)));
+  const wc = sold.filter((x) => /輪椅/.test(x.floor));
+  if (wc.length) rows.push({ area: '年代 輪椅席', sold: wc.length, expected: wc.length, items: [] });
+  const other = sold.filter((x) => !['3F', '4F', '5F'].includes(eraFloorOf(x.floor)) && !/輪椅/.test(x.floor));
   if (other.length) rows.push({ area: '年代 其他（看不出 3–5 樓）', sold: other.length, expected: 0, items: group(other.map((x) => [`年代名單的樓層看不出是 3–5 樓：已售欄有算，應入場沒算（−）`, tkLab(x)] as [string, string])) });
   // 全場合計：沒有總席數的列、已售超過總席數的列
   const checks: string[] = [];

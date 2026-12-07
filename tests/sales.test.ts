@@ -135,4 +135,28 @@ describe('三樓兩側的年代貴賓券不算年代（12-05）', () => {
     expect(b.boxes.find((x) => x.name === '年代')!.total).toBe(2);
     expect(s.expected.era).toBe(2);
   });
+
+  it('12-07：年代新名單沒有的舊票改已退（不再算已售、應入場）；輪椅席算應入場、總席數＝賣出張數', async () => {
+    const db = await createPgliteDb();
+    await seedVenue(db);
+    await createEvent(db, { name: '萬變中', showAt: new Date('2026-12-09T19:30:00+08:00'), vipInstalled: false, holdMinutes: 60 });
+    await ensureFloor3(db);
+    const tk = (i: number, floor: string, row: string, seat: string) => ({ ticketNo: `T${i}`, orderNo: `O${i}`, floor, row, seat, price: 2000, status: 'sold' as const, soldAt: null });
+    const all = Array.from({ length: 20 }, (_, i) => tk(i, '4樓', '30', String(i + 1)));
+    await uploadEra(db, '網管', [{ orderNo: 'O1', qty: 1, status: 'sold' }], new Date(), '', [...all, tk(99, '輪椅席', '', '')]);
+    let s = (await salesOverview(db))!;
+    expect([s.expected.era, s.hall.find((h) => h.key === '4F')!.sold]).toEqual([21, 20]);
+    const wc = s.hall.find((h) => h.key === '輪椅席')!;
+    expect([wc.total, wc.sold, wc.left]).toEqual([1, 1, 0]);
+    expect(s.hallSum.sold + s.hallSum.left).toBe(s.hallSum.total);
+    // 第二次：T0 退票（名單上消失）
+    const r = await uploadEra(db, '網管', [{ orderNo: 'O1', qty: 1, status: 'sold' }], new Date(), '', [...all.slice(1), tk(99, '輪椅席', '', '')]);
+    expect(r.ticketsGone).toBe(1);
+    s = (await salesOverview(db))!;
+    expect([s.expected.era, s.hall.find((h) => h.key === '4F')!.sold]).toEqual([20, 19]);
+    // 只匯出部分（不到 9 成）：不動
+    const r2 = await uploadEra(db, '網管', [{ orderNo: 'O1', qty: 1, status: 'sold' }], new Date(), '', all.slice(1, 5));
+    expect(r2.ticketsGone).toBe(-1);
+    expect((await salesOverview(db))!.expected.era).toBe(20);
+  });
 });

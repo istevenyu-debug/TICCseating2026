@@ -141,7 +141,7 @@ export const eraTicketInput = z.array(z.object({
 /** 逐張票存起來（全場銷售統計、三樓座位圖）；同一票號以新的為準 */
 async function saveEraTickets(db: Db, eventId: number, raw: unknown, now: Date) {
   const p = eraTicketInput.safeParse(raw ?? []);
-  if (!p.success || !p.data.length) return 0;
+  if (!p.success || !p.data.length) return { n: 0, gone: 0 };
   const rows = [...new Map(p.data.map((x) => [x.ticketNo.trim().toUpperCase(), x])).values()].map((x) => ({
     eventId, ticketNo: x.ticketNo.trim().toUpperCase(), orderNo: normOrderNo(x.orderNo), floor: clean(x.floor), rowNo: clean(x.row), seatNo: clean(x.seat),
     price: x.price, status: x.status, soldAt: x.soldAt ? new Date(x.soldAt) : null, updatedAt: now }));
@@ -152,7 +152,17 @@ async function saveEraTickets(db: Db, eventId: number, raw: unknown, now: Date) 
         soldAt: sql`coalesce(excluded.sold_at, ${t.joinEraTicket.soldAt})`, updatedAt: sql`excluded.updated_at` },
     });
   }
-  return rows.length;
+  // 12-07：年代售出明細只列「目前還有效」的票；退票、換位的舊票號下一次匯出就不見了。
+  // 之前只新增／更新、不刪，舊票一直算「已售」→ 應入場多算。新名單沒有的舊票改成「已退」。
+  // 防呆：新名單張數不到原本已售的 9 成（可能只匯出部分日期），就不動，回報 gone=-1。
+  const keep = new Set(rows.map((r) => r.ticketNo));
+  const old = await db.select({ ticketNo: t.joinEraTicket.ticketNo }).from(t.joinEraTicket).where(and(eq(t.joinEraTicket.eventId, eventId), eq(t.joinEraTicket.status, 'sold')));
+  const gone = old.filter((o) => !keep.has(o.ticketNo)).map((o) => o.ticketNo);
+  if (gone.length && rows.length < old.length * 0.9) return { n: rows.length, gone: -1 };
+  for (let i = 0; i < gone.length; i += 500) {
+    await db.update(t.joinEraTicket).set({ status: 'refunded', updatedAt: now }).where(and(eq(t.joinEraTicket.eventId, eventId), inArray(t.joinEraTicket.ticketNo, gone.slice(i, i + 500))));
+  }
+  return { n: rows.length, gone: gone.length };
 }
 
 export async function uploadEra(db: Db, actor: string, raw: unknown, now = new Date(), base = '', tickets?: unknown) {
@@ -181,10 +191,10 @@ export async function uploadEra(db: Db, actor: string, raw: unknown, now = new D
   }
   const refunded = rows.filter((r) => r.status === 'refunded').length;
   const outside = rows.filter((r) => r.status === 'sold' && r.qty === 0 && r.otherQty > 0).length;
-  const ticketRows = await saveEraTickets(db, ev.id, tickets, now);
+  const { n: ticketRows, gone: ticketsGone } = await saveEraTickets(db, ev.id, tickets, now);
   const check = await recheckReports(db, ev.id, now, true, base);
-  await db.insert(t.auditLog).values({ actor, action: 'join_era_upload', target: `event:${ev.id}`, detail: JSON.stringify({ rows: rows.length, added, changed, refunded, outside, ...check }) });
-  return { rows: rows.length, added, changed, refunded, outside, ticketRows, ...check };
+  await db.insert(t.auditLog).values({ actor, action: 'join_era_upload', target: `event:${ev.id}`, detail: JSON.stringify({ rows: rows.length, added, changed, refunded, outside, ticketRows, ticketsGone, ...check }) });
+  return { rows: rows.length, added, changed, refunded, outside, ticketRows, ticketsGone, ...check };
 }
 
 /** 一筆回報顯示用的名稱：完整編號或「11/12 後 4 碼 0109」 */

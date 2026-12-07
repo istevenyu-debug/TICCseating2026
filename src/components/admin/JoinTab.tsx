@@ -273,11 +273,12 @@ function Venues({ j, act, busy, sure, confirm2, setMsg }: { j: J; act: Act; busy
 }
 
 /* ---------- 年代名單 ---------- */
-type UpRes = { rows: number; added: number; changed: number; refunded: number; outside: number; newlyVerified: number; pending: number; mismatch: number; refundedReports: number; ambiguous: number; outsideReports: number; early: number; notfound: number; dateFixed: number; newIssues: number; mailed: number };
+type UpRes = { ticketRows?: number; ticketsGone?: number; rows: number; added: number; changed: number; refunded: number; outside: number; newlyVerified: number; pending: number; mismatch: number; refundedReports: number; ambiguous: number; outsideReports: number; early: number; notfound: number; dateFixed: number; newIssues: number; mailed: number };
 function upText(r: UpRes, outsideNote: string) {
   const bad = [r.mismatch && `張數不符 ${r.mismatch}`, r.outsideReports && `非銀區 ${r.outsideReports}`, r.refundedReports && `已退票 ${r.refundedReports}`, r.ambiguous && `需補完整編號 ${r.ambiguous}`,
     r.early && `回報早於購買 ${r.early}`, r.notfound && `找不到訂單 ${r.notfound}`].filter(Boolean).join('、');
   return `已上傳 ${r.rows} 筆訂單（新增 ${r.added}、更新 ${r.changed}${r.outside ? `；整筆非銀區 ${r.outside}` : ''}）${outsideNote ? `。不計贈票的票：${outsideNote}` : ''}。`
+    + (r.ticketsGone ? (r.ticketsGone > 0 ? `之前名單有、這次沒有的 ${r.ticketsGone} 張票（退票或換位）改成已退，不再算已售、應入場。` : '這次名單的張數比之前少很多（可能只匯出部分日期），之前的票沒有動；請匯出全部日期再上傳。') : '')
     + `回報核對：新通過 ${r.newlyVerified} 筆${r.dateFixed ? `（自動更正日期 ${r.dateFixed}）` : ''}、仍待核對 ${r.pending} 筆${bad ? `；需修正：${bad}` : ''}${r.mailed ? `。已寄信通知 ${r.mailed} 位負責人` : ''}`;
 }
 const ERA_BADGE: Record<string, [string, string]> = { ok: ['已核對', 'var(--ok)'], pending: ['待核對', 'var(--warn)'] };

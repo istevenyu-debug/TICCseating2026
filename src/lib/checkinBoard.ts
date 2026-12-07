@@ -115,7 +115,7 @@ async function sources(db: Db) {
     .where(and(eq(t.joinEraTicket.eventId, ev.id), eq(t.joinEraTicket.status, 'sold')))).filter((x) => !isSideEra(side, x));
   // 只算 3–5 樓（年代賣的樓層）；名單裡若有別的樓層（例如 2M）不算
   add('era', '年代', 0);
-  for (const x of era) { if (['3F', '4F', '5F'].includes(eraFloorOf(x.floor))) add('era', '年代', 1); }
+  for (const x of era) { if (['3F', '4F', '5F'].includes(eraFloorOf(x.floor)) || /輪椅/.test(x.floor)) add('era', '年代', 1); } // 輪椅席也要入場（12-07）
   const eraAt = era.reduce<Date | null>((a, x) => (!a || x.at > a ? x.at : a), null);
   // 已驗
   const ck = await db.select({ serial: t.checkin.serial, orderId: t.checkin.orderId, seatId: t.checkin.seatId, gateId: t.checkin.gateId })
