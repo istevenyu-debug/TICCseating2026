@@ -23,9 +23,7 @@ export function SalesCard({ s, act, admin, busy }: { s: SalesOverview | null; ac
   return (
     <div className="card sales" style={{ gridColumn: '1 / -1', justifySelf: 'start', maxWidth: '100%', width: 'fit-content' }}>
       <h3 style={{ marginTop: 0 }}>全場銷售總覽</h3>
-      <p className="small muted" style={{ marginTop: 0, maxWidth: 520 }}>總席數依 TICC 大會堂座位示意圖。2M、3F 兩側：本系統即時；{s.seatmaps[0]
-        ? <>4F／5F：年代座位圖 <b>{tw(s.seatmaps[0].statAt)}</b></>
-        : <>年代：依最後上傳的售出明細 <b>{tw(s.era.at)}</b></>}。</p>
+      <p className="small muted" style={{ marginTop: 0, maxWidth: 520 }}>總席數依 TICC 大會堂座位示意圖。2M、3F 兩側：本系統即時；年代（3F 中間、4F、5F、輪椅席）：依最後上傳的年代售出明細 <b>{tw(s.era.at)}</b>。</p>
       <div className="tbl" style={{ overflowX: 'auto' }}><table style={{ width: 'auto' }}>
         <thead><tr><th style={{ textAlign: 'left' }}>區域</th><th style={r}>總席數</th><th style={r}>已售</th><th style={r}>尚可售</th></tr></thead>
         <tbody>
@@ -61,7 +59,7 @@ export function SalesCard({ s, act, admin, busy }: { s: SalesOverview | null; ac
       <div className="note" style={{ marginTop: 8, maxWidth: 520 }}>
         <b>應入場（＝驗票看板「應驗」）：{n(s.expected.total)}</b>
         <div className="small">我們的票 {n(s.expected.ours)}・年代 {n(s.expected.era)}</div>
-        <div className="small muted">和上面「已售」不同的地方：器材位算已售、不用入場（{n(s.expected.gear)} 席）；年代照售出名單張數（4F／5F 上面若用座位圖截圖會不同）。劃了位就算已售、也要入場{s.expected.noname ? `（其中 ${n(s.expected.noname)} 席還沒填名）` : ''}。</div>
+        <div className="small muted">和上面「已售」不同的地方：器材位算已售、不用入場（{n(s.expected.gear)} 席）；年代和上面一樣照售出明細張數。劃了位就算已售、也要入場{s.expected.noname ? `（其中 ${n(s.expected.noname)} 席還沒填名）` : ''}。</div>
         <details style={{ marginTop: 6 }}>
           <summary className="small" style={{ cursor: 'pointer' }}><b>對帳明細：已售 {n(s.hallSum.sold)} 和應入場 {n(s.expected.total)} 差在哪裡</b></summary>
           <div className="tbl"><table style={{ width: 'auto' }}>
@@ -85,7 +83,7 @@ export function SalesCard({ s, act, admin, busy }: { s: SalesOverview | null; ac
         </details>
       </div>
 
-      {admin && <SeatmapUpload s={s} act={act} busy={busy} />}
+      
 
       {admin && (edit
         ? <div className="row" style={{ gap: 8, marginTop: 8 }}><button className="btn pri small" disabled={busy} onClick={save}>儲存總席數</button><button className="btn small" onClick={() => setEdit(false)}>取消</button></div>

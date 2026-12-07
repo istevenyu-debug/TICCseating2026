@@ -275,14 +275,9 @@ export async function salesOverview(db: Db, now = new Date()) {
   };
   const mid = { key: '3F', label: '3F 中間（13–27 排）', by: '年代', total: silver.cap || HALL_CAPS['3F'], sold: silver.sold, left: Math.max(0, (silver.cap || HALL_CAPS['3F']) - silver.sold), refunded: byKey.get('3F')?.refunded ?? 0,
     prices: [...(byKey.get('3F')?.prices ?? new Map()).entries()].sort((a, b) => b[0] - a[0]).map(([price, n]) => ({ price, n })) };
-  // 4F／5F：有上傳年代座位圖就用最近一次（全部票點），沒有才用年代名單（只有上傳的票點）
+  // 4F／5F：一律用年代售出明細（12-07 使用者：不要用截圖）；座位圖上傳過的紀錄還留著，但不算數
   const maps = await getSeatmaps(db);
-  const mapRow = <T extends { key: string; total: number | null; sold: number; left: number | null }>(row: T) => {
-    const f = maps[0]?.floors.find((x) => x.key === row.key);
-    if (!f) return { ...row, note: '' };
-    const when = new Date(maps[0].statAt).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
-    return { ...row, total: f.total, sold: f.sold, left: Math.max(0, f.total - f.sold), note: `座位圖 ${when}` };
-  };
+  const mapRow = <T extends { key: string }>(row: T) => ({ ...row, note: '' });
   const hall = [
     { key: '2M', label: '2M（1–12 排）', by: '本系統', total: m2.length, sold: named(m2), left: m2.length - named(m2) - cnt(m2, 'pending'), refunded: 0, prices: [] as { price: number; n: number }[],
       note: notes(m2, [m2Vip ? `VIP／公益／網紅已填名 ${m2Vip}` : '', m2VipBlank ? `VIP／公益／網紅未填名 ${m2VipBlank}` : '']) },
@@ -320,7 +315,7 @@ async function eraSoldSet(db: Db, eventId: number) {
 
 /**
  * 對帳明細（12-07）：「已售」和「應入場」逐區比，差在哪幾個座位／幾張票，一個一個列出來。
- * 2M、3F 兩側用座位比（已售的座位 vs 要入場的座位）；年代用張數比（座位圖／名單 vs 名單）。
+ * 2M、3F 兩側用座位比（已售的座位 vs 要入場的座位）；年代用張數比（都用年代售出明細）。
  */
 type ReconItem = { why: string; n: number; list: string[] };
 type ReconRow = { area: string; sold: number; expected: number; items: ReconItem[] };
@@ -381,7 +376,7 @@ async function reconcile(db: Db, ev: typeof t.event.$inferSelect, d: {
     const h = hallOf(f) as { sold: number; note?: string } | undefined;
     const e = sold.filter((x) => eraFloorOf(x.floor) === f).length;
     const diff = (h?.sold ?? 0) - e;
-    rows.push({ area: `年代 ${f}`, sold: h?.sold ?? 0, expected: e, items: diff === 0 ? [] : [{ why: h?.note ? `已售用年代座位圖截圖（${h.note}），應入場用年代售出名單張數；兩份資料差 ${Math.abs(diff)} 張（名單比座位圖${diff > 0 ? '少' : '多'}）。重新上傳最新的年代名單和座位圖就會一致` : '已售和應入場都用年代名單，不應該不同', n: Math.abs(diff), list: [] }] });
+    rows.push({ area: `年代 ${f}`, sold: h?.sold ?? 0, expected: e, items: diff === 0 ? [] : [{ why: '已售和應入場都用年代售出明細，不應該不同，請截圖給我查', n: Math.abs(diff), list: [] }] });
   }
   const wc = sold.filter((x) => /輪椅/.test(x.floor));
   if (wc.length) rows.push({ area: '年代 輪椅席', sold: wc.length, expected: wc.length, items: [] });
