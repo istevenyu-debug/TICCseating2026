@@ -62,6 +62,27 @@ export function SalesCard({ s, act, admin, busy }: { s: SalesOverview | null; ac
         <b>應入場（＝驗票看板「應驗」）：{n(s.expected.total)}</b>
         <div className="small">我們的票 {n(s.expected.ours)}・年代 {n(s.expected.era)}</div>
         <div className="small muted">和上面「已售」不同的地方：器材位算已售、不用入場（{n(s.expected.gear)} 席）；年代照售出名單張數（4F／5F 上面若用座位圖截圖會不同）。劃了位就算已售、也要入場{s.expected.noname ? `（其中 ${n(s.expected.noname)} 席還沒填名）` : ''}。</div>
+        <details style={{ marginTop: 6 }}>
+          <summary className="small" style={{ cursor: 'pointer' }}><b>對帳明細：已售 {n(s.hallSum.sold)} 和應入場 {n(s.expected.total)} 差在哪裡</b></summary>
+          <div className="tbl"><table style={{ width: 'auto' }}>
+            <thead><tr><th style={{ textAlign: 'left' }}>區</th><th style={r}>已售</th><th style={r}>應入場</th><th style={r}>差</th></tr></thead>
+            <tbody>{s.recon.rows.map((x) => (
+              <Fragment key={x.area}>
+                <tr><td><b>{x.area}</b></td><td style={r}>{n(x.sold)}</td><td style={r}>{n(x.expected)}</td>
+                  <td style={{ ...r, fontWeight: 700, color: x.expected !== x.sold ? 'var(--red)' : undefined }}>{x.expected === x.sold ? '一致' : `${x.expected > x.sold ? '+' : '−'}${n(Math.abs(x.expected - x.sold))}`}</td></tr>
+                {x.items.map((it) => (
+                  <tr key={it.why} className="small"><td colSpan={4} style={{ paddingLeft: 14, whiteSpace: 'normal', maxWidth: 520 }}>
+                    {it.why}：<b>{n(it.n)}</b>{it.list.length > 0 && <div className="muted">{it.list.join('、')}{it.n > it.list.length ? `…（共 ${it.n}）` : ''}</div>}
+                  </td></tr>
+                ))}
+              </Fragment>
+            ))}
+              <tr style={{ fontWeight: 800, borderTop: '2px solid var(--line)' }}><td>合計</td><td style={r}>{n(s.recon.sumSold)}</td><td style={r}>{n(s.recon.sumExp)}</td><td style={r}>{s.recon.sumExp === s.recon.sumSold ? '一致' : `${s.recon.sumExp > s.recon.sumSold ? '+' : '−'}${n(Math.abs(s.recon.sumExp - s.recon.sumSold))}`}</td></tr>
+            </tbody>
+          </table></div>
+          {(s.recon.sumSold !== s.hallSum.sold || s.recon.sumExp !== s.recon.expTotal) && <p className="small err-text">對帳合計和上面不同（已售 {n(s.hallSum.sold)}、應入場 {n(s.recon.expTotal)}），請把這段截圖給我查。</p>}
+          {s.recon.checks.length > 0 && <div className="small" style={{ marginTop: 6 }}><b>全場「總席數 {n(s.hallSum.total)}」≠「已售＋尚可售 {n(s.hallSum.sold + s.hallSum.left)}」的原因：</b><ul style={{ margin: '2px 0 0 18px', padding: 0 }}>{s.recon.checks.map((c) => <li key={c}>{c}</li>)}</ul></div>}
+        </details>
       </div>
 
       {admin && <SeatmapUpload s={s} act={act} busy={busy} />}

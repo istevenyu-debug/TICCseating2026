@@ -13,6 +13,9 @@ import { stock2MDetail } from './cardLink';
 import { blankName } from './vipCard';
 import { isGearUsage } from './gear';
 import { expectedTotals } from './checkinBoard';
+import { giftCheckRows } from './joinGift';
+import { eraFloorOf } from './eraQr';
+import { seatLabel } from './layout';
 
 const CAPS_KEY = 'sales.caps';
 /** TICC 大會堂座位示意圖（109/11/13）各區總席數；後台可改（sales.caps 同名鍵優先） */
@@ -298,8 +301,95 @@ export async function salesOverview(db: Db, now = new Date()) {
   /* 應入場（＝驗票看板「應驗」，同一個函式算）；和已售差在哪裡 */
   const expected = { ...(await expectedTotals(db)), gear: cnt(m2, 'gear') + cnt(sideSeats, 'gear'), noname: cnt(m2, 'noname') + cnt(sideSeats, 'noname') };
 
-  return { now: now.toISOString(), expected, twoM: { ...twoM, plans, vipSeats }, era, silver, daily, caps, hall, hallSum,
+  const recon = await reconcile(db, ev, { m2, sideSeats, tkAll, hall, expected, eraSoldIds: await eraSoldSet(db, ev.id) });
+
+  return { now: now.toISOString(), expected, recon, twoM: { ...twoM, plans, vipSeats }, era, silver, daily, caps, hall, hallSum,
     seatmaps: maps.slice(0, 10).map((m, i) => ({ ...m, thumb: i === 0 ? m.thumb : undefined })),
     hiddenPlans: (await loadCombos(db, ev.id)).filter((c) => hidePlans.includes(c.id)).map((c) => ({ id: c.id, name: c.name })) };
 }
 export type SalesOverview = NonNullable<Awaited<ReturnType<typeof salesOverview>>>;
+
+async function eraSoldSet(db: Db, eventId: number) {
+  const r = await db.select({ id: t.eventSeat.seatId }).from(t.eventSeat).innerJoin(t.seatUsage, eq(t.seatUsage.id, t.eventSeat.usageId))
+    .where(and(eq(t.eventSeat.eventId, eventId), eq(t.seatUsage.code, 'era-sold')));
+  return new Set(r.map((x) => x.id));
+}
+
+/**
+ * 對帳明細（12-07）：「已售」和「應入場」逐區比，差在哪幾個座位／幾張票，一個一個列出來。
+ * 2M、3F 兩側用座位比（已售的座位 vs 要入場的座位）；年代用張數比（座位圖／名單 vs 名單）。
+ */
+type ReconItem = { why: string; n: number; list: string[] };
+type ReconRow = { area: string; sold: number; expected: number; items: ReconItem[] };
+async function reconcile(db: Db, ev: typeof t.event.$inferSelect, d: {
+  m2: (Awaited<ReturnType<typeof classifySeats>>[number])[]; sideSeats: (Awaited<ReturnType<typeof classifySeats>>[number])[];
+  tkAll: { floor: string; row: string; seat: string; price: number; status: string }[];
+  hall: { key: string; label: string; total: number | null; sold: number; left: number | null }[];
+  expected: { total: number; ours: number; era: number }; eraSoldIds: Set<string>;
+}) {
+  const vs = await db.select({ id: t.venueSeat.id, floor: t.venueSeat.floor, block: t.venueSeat.block, rowNo: t.venueSeat.rowNo, seatNo: t.venueSeat.seatNo, seatType: t.venueSeat.seatType }).from(t.venueSeat);
+  const vmap = new Map(vs.map((v) => [v.id, v]));
+  const lab = (id: string) => { const v = vmap.get(id); return v ? `${v.floor} ${seatLabel(v)}` : id; };
+  const paid = await db.select({ seatId: t.orderSeat.seatId, orderNo: t.orders.orderNo, vip: t.orders.vip, holder: t.orderSeat.holderName }).from(t.orderSeat)
+    .innerJoin(t.orders, eq(t.orders.id, t.orderSeat.orderId)).where(and(eq(t.orders.eventId, ev.id), eq(t.orders.status, 'paid')));
+  const gifts = await giftCheckRows(db, ev.id);
+  const isSide = (id: string) => { const v = vmap.get(id); return v?.floor === '3F' && (v.block === 'L2' || v.block === 'R2'); };
+  const counted = <X extends { id: string; cls: SeatClass }>(xs: X[]) => new Map(xs.filter((x) => x.cls !== 'pending' && x.cls !== 'unsold').map((x) => [x.id, x]));
+  const group = (pairs: [string, string][]): ReconItem[] => {
+    const m = new Map<string, string[]>();
+    for (const [why, l] of pairs) m.set(why, [...(m.get(why) ?? []), l]);
+    return [...m.entries()].map(([why, list]) => ({ why, n: list.length, list: list.slice(0, 60) }));
+  };
+  const clsWhy: Record<string, string> = { pending: '劃了位、還沒確認收款（不算已售，也還不用入場）', unsold: '座位表是空位（沒劃位）' };
+  const seatRow = (area: string, xs: (Awaited<ReturnType<typeof classifySeats>>[number])[], exp: Map<string, string>) => {
+    const sold = counted(xs);
+    const all = new Map(xs.map((x) => [x.id, x]));
+    const pairs: [string, string][] = [];
+    for (const [id, x] of sold) if (!exp.has(id)) pairs.push([x.cls === 'gear' ? '器材位：算已售、不用入場（−）' : !x.orderId ? '座位已佔用但沒有訂單、也不是贈席（−）' : '座位已佔用，但訂單不是「已付款」（−）', `${lab(id)}${x.holder ? ` ${x.holder}` : ''}`]);
+    for (const [id, who] of exp) if (!sold.has(id)) { const x = all.get(id); pairs.push([`要入場、但不算已售：${x ? clsWhy[x.cls] ?? '' : '不在這區的座位表'}（＋）`, `${lab(id)}${who ? ` ${who}` : ''}`]); }
+    return { area, sold: sold.size, expected: exp.size, items: group(pairs) };
+  };
+  const rows: ReconRow[] = [];
+  // 2M
+  const exp2 = new Map(paid.filter((p) => vmap.get(p.seatId)?.floor === '2M').map((p) => [p.seatId, p.holder ?? '']));
+  rows.push(seatRow('2M', d.m2, exp2));
+  // 3F 兩側：已付款訂單＋揪團贈席
+  const expS = new Map(paid.filter((p) => isSide(p.seatId)).map((p) => [p.seatId, p.holder ?? '']));
+  for (const g of gifts) if (g.seatId) expS.set(g.seatId, g.holderName || g.headName || '');
+  rows.push(seatRow('3F 兩側', d.sideSeats, expS));
+  // 3F 中間我們的票（應該沒有；有的話會多出來）
+  const midOurs = paid.filter((p) => vmap.get(p.seatId)?.floor === '3F' && !isSide(p.seatId));
+  const midGift = gifts.filter((g) => g.seatId && !isSide(g.seatId));
+  if (midOurs.length || midGift.length) rows.push({ area: '3F 中間（我們的票）', sold: 0, expected: midOurs.length + midGift.length,
+    items: group([...midOurs.map((p) => ['3F 中間有我們的訂單座位：要入場，但已售欄沒算（＋）', `${lab(p.seatId)} ${p.holder ?? ''}`] as [string, string]), ...midGift.map((g) => ['3F 中間有揪團贈席：要入場，但已售欄沒算（＋）', `${lab(g.seatId)} ${g.holderName || g.headName}`] as [string, string])]) });
+  // 年代：3F 中間、4F、5F、其他樓層
+  const sold = d.tkAll.filter((x) => x.status === 'sold');
+  const tkLab = (x: { floor: string; row: string; seat: string }) => `${x.floor} ${x.row} ${x.seat}`.trim();
+  const hallOf = (k: string) => d.hall.find((h) => h.key === k);
+  const e3 = sold.filter((x) => eraFloorOf(x.floor) === '3F');
+  const id3 = (x: { row: string; seat: string }) => { const n = (s: string) => (s.match(/\d+/) ?? [''])[0]; return n(x.row) && n(x.seat) ? `${+n(x.row)}-${+n(x.seat)}` : ''; };
+  const seen = new Map<string, number>();
+  for (const x of e3) { const k = id3(x); if (k) seen.set(k, (seen.get(k) ?? 0) + 1); }
+  rows.push({ area: '年代 3F 中間', sold: hallOf('3F')?.sold ?? 0, expected: e3.length, items: group([
+    ...e3.filter((x) => !d.eraSoldIds.has(id3(x))).map((x) => [id3(x) ? '年代名單有這張，但座位表這格不是「年代售出」：要入場、已售欄沒算（＋）' : '年代名單排號看不懂：要入場、已售欄沒算（＋）', tkLab(x)] as [string, string]),
+    ...[...seen.entries()].filter(([, n]) => n > 1).map(([k, n]) => ['年代名單同一個座位出現兩次以上：應入場多算（＋）', `${lab(k)} ×${n}`] as [string, string]),
+  ]) });
+  for (const f of ['4F', '5F'] as const) {
+    const h = hallOf(f) as { sold: number; note?: string } | undefined;
+    const e = sold.filter((x) => eraFloorOf(x.floor) === f).length;
+    const diff = (h?.sold ?? 0) - e;
+    rows.push({ area: `年代 ${f}`, sold: h?.sold ?? 0, expected: e, items: diff === 0 ? [] : [{ why: h?.note ? `已售用年代座位圖截圖（${h.note}），應入場用年代售出名單張數；兩份資料差 ${Math.abs(diff)} 張（名單比座位圖${diff > 0 ? '少' : '多'}）。重新上傳最新的年代名單和座位圖就會一致` : '已售和應入場都用年代名單，不應該不同', n: Math.abs(diff), list: [] }] });
+  }
+  const other = sold.filter((x) => !['3F', '4F', '5F'].includes(eraFloorOf(x.floor)));
+  if (other.length) rows.push({ area: '年代 其他（看不出 3–5 樓）', sold: other.length, expected: 0, items: group(other.map((x) => [`年代名單的樓層看不出是 3–5 樓：已售欄有算，應入場沒算（−）`, tkLab(x)] as [string, string])) });
+  // 全場合計：沒有總席數的列、已售超過總席數的列
+  const checks: string[] = [];
+  for (const h of d.hall) {
+    if (h.total === null) checks.push(`「${h.label}」沒有總席數：已售 ${h.sold} 有加進全場已售，但全場總席數、尚可售沒有它，所以「已售＋尚可售」會比「總席數」多 ${h.sold}`);
+    else if (h.sold > h.total) checks.push(`「${h.label}」已售 ${h.sold} 超過總席數 ${h.total}（多 ${h.sold - h.total}）：尚可售算 0，所以「已售＋尚可售」會比「總席數」多 ${h.sold - h.total}`);
+  }
+  const pend = d.m2.filter((x) => x.cls === 'pending').length + d.sideSeats.filter((x) => x.cls === 'pending').length;
+  if (pend) checks.push(`待確認 ${pend} 席：不算已售、也不算尚可售，所以「已售＋尚可售」會比「總席數」少 ${pend}`);
+  const sumSold = rows.reduce((a, r) => a + r.sold, 0), sumExp = rows.reduce((a, r) => a + r.expected, 0);
+  return { rows, checks, sumSold, sumExp, expTotal: d.expected.total };
+}

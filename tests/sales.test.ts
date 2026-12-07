@@ -44,6 +44,11 @@ describe('全場銷售總覽（依 TICC 座位圖）', () => {
     expect([row('5F').sold, row('5F').refunded, row('5F').left]).toEqual([0, 1, 686]);
     expect([row('包廂').total, row('包廂').sold]).toEqual([480, 1]);
     expect(s.hallSum.total).toBe(row('2M').total + 510 + 214 + 748 + 686 + 480); // 名單有包廂票才列包廂
+    // 對帳（12-07）：包廂 1 張樓層看不出 3–5 樓 → 已售有、應入場沒有；合計和上面一致
+    const rc = s.recon;
+    expect([rc.sumSold, rc.sumExp]).toEqual([s.hallSum.sold, s.expected.total]);
+    expect(rc.rows.find((x) => x.area.startsWith('年代 其他'))).toMatchObject({ sold: 1, expected: 0 });
+    expect(rc.rows.find((x) => x.area === '年代 3F 中間')).toMatchObject({ sold: 1, expected: 1, items: [] });
     await setCaps(db, '網管', { '4F': 700 });
     expect((await salesOverview(db))!.hall.find((h) => h.key === '4F')!.left).toBe(698);
   });
@@ -102,6 +107,7 @@ describe('全場銷售總覽（依 TICC 座位圖）', () => {
     const { boardData } = await import('@/lib/checkinBoard');
     expect(s.expected.total).toBe((await boardData(db)).total);
     expect([s.expected.ours, s.expected.gear, s.expected.noname]).toEqual([5, 2, 2]);
+    { const z = (await salesOverview(db))!; expect([z.recon.sumSold, z.recon.sumExp]).toEqual([z.hallSum.sold, z.expected.total]); }
   });
 });
 
