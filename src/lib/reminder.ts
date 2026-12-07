@@ -72,7 +72,8 @@ export async function reminderRecipients(db: Db) {
 }
 
 function content(evName: string, name: string, text: string, url: string) {
-  return `【${evName}】${name} 您好，\n${text.trim()}${url ? `\n回覆：${url}` : ''}`;
+  // 12-07 使用者：開頭「姓名 君」（姓名後空一格）
+  return `【${evName}】${(name || '貴賓').trim()} 君\n${text.trim()}${url ? `\n回覆：${url}` : ''}`;
 }
 
 /** 後台：存設定（時間、內容）；scheduled＝排定／取消 */

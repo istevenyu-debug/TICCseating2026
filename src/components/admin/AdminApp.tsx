@@ -3792,7 +3792,7 @@ function ShowReminder() {
         ? <div className="note">已在 {tw(v.firedAt)} 寄出 {v.count ?? 0} 封{v.result ? `：已寄 ${v.result.sent}・寄送中 ${v.result.queued}・失敗 ${v.result.failed}` : ''}。</div>
         : <>
           <label className="f">寄出時間（台北）<input type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} /></label>
-          <label className="f">內容（一行一段；稱呼「○○ 您好」系統會自動加）<textarea rows={7} value={text} onChange={(e) => setText(e.target.value)} style={{ width: '100%' }} /></label>
+          <label className="f">內容（一行一段；開頭「姓名 君」系統會自動加）<textarea rows={7} value={text} onChange={(e) => setText(e.target.value)} style={{ width: '100%' }} /></label>
           <div className="row" style={{ gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
             <button className="btn" disabled={busy || !dirty} onClick={() => save()}>儲存</button>
             {v.scheduled
