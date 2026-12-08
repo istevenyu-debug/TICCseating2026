@@ -115,8 +115,11 @@ function SheetView({ s, ev, now }: { s: Sheet; ev: { name: string }; now: string
     <section className={`cs-sheet cs-${s.orient}`}>
       <div className="cs-head">
         <h1>{s.title}</h1>
-        <div>{ev.name}・列印 {tw(now)}・本系統 QR {s.qr} 席・列印時已入場 {s.entered} 席</div>
-        <div className="cs-legend">☐ 未入場（入場後打勾）　✓ 列印時已入場　紙＝持紙本票　灰色＝非本系統票（年代票、未售）　框＝同一位買方（三樓為同一群）</div>
+        {s.era
+          ? <><div>{ev.name}・列印 {tw(now)}・年代售出 {s.qr} 席（依年代名單{s.era.at ? ` ${tw(s.era.at)} 上傳` : ''}）</div>
+            <div className="cs-legend">☐ 年代已售（入場後打勾）　空白＝年代名單沒有（未售）　框＝同一張年代訂單（標訂單末 4 碼）　位置照座號排列，實際走道以現場為準</div></>
+          : <><div>{ev.name}・列印 {tw(now)}・本系統 QR {s.qr} 席・列印時已入場 {s.entered} 席</div>
+            <div className="cs-legend">☐ 未入場（入場後打勾）　✓ 列印時已入場　紙＝持紙本票　灰色＝非本系統票（年代票、未售）　框＝同一位買方（三樓為同一群）</div></>}
       </div>
       <div className="cs-stage">舞台方向 ↑</div>
       <div className={`cs-panels${s.stack ? ' cs-stack' : ''}`}>{ps.map((p, i) => <Panel key={i} seats={p} cw={cw} ch={ch} lab={lab} caption={s.stack ? BLOCK_NAME[p[0].block] : undefined} />)}</div>
@@ -143,7 +146,7 @@ export default async function CheckSheetPage({ searchParams }: { searchParams: {
         {sheets.map((s) => (searchParams.s === s.key ? <b key={s.key}>{s.title}</b> : <a key={s.key} href={`?s=${s.key}`}>{s.title}</a>))}
         <PrintButton />
       </div>
-      <p className="no-print small muted">A4（1–3 排、三樓銀區直印，其餘橫印）。建議用 Chrome 或 Edge 列印；方向不對時改成單張列印。含買方姓名，活動後收回銷毀，請勿拍照外傳。</p>
+      <p className="no-print small muted">A4（1–3 排、三樓銀區直印，其餘橫印）。4F、5F 各 5 張照年代售出名單（請先上傳最新的年代名單再印）。建議用 Chrome 或 Edge 列印；方向不對時改成單張列印。含買方姓名，活動後收回銷毀，請勿拍照外傳。</p>
       {show.map((s) => <SheetView key={s.key} s={s} ev={event} now={now} />)}
     </main>
   );
