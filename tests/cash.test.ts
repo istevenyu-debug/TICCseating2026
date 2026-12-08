@@ -5,8 +5,9 @@ import { createEvent, seedVenue } from '@/db/seed';
 import * as t from '@/db/schema';
 import { ensureFloor3 } from '@/lib/floor';
 import { presetFloor3 } from '@/lib/join';
-import { cashSetCat, cashCancel, cashResend, cashSale, cashSeatMap, listCash } from '@/lib/cash';
+import { cashRegroupDeleted, cashSetCat, cashCancel, cashResend, cashSale, cashSeatMap, listCash } from '@/lib/cash';
 import { editInvoiceBuyer } from '@/lib/einvoice';
+import { applyBundlePresets, saveBundleSnapshot } from '@/lib/admin';
 import { createVip } from '@/lib/vip';
 import { saveEinvConfig } from '@/lib/einvoice';
 import { salesOverview } from '@/lib/sales';
@@ -160,6 +161,27 @@ describe('現金購票（12-01）', () => {
     expect([f4.era, f4.freeN, f4.amount]).toEqual([3, 1, 2000 * 2 + 1500]);
     expect(d.payers.map((p) => [p.payer, p.n, p.amount])).toEqual([['自己收', 2, 6000], ['年代收', 3, 5500]]);
     expect(d.payers[1].rows.map((x) => [x.area, x.price, x.n])).toEqual([['4F', 2000, 2], ['4F', 1500, 1]]);
+  });
+  it('12-08：刪除現金購票，2 樓連座分組放回；12-08 前刪除的用存檔補回', async () => {
+  await applyBundlePresets(db, 'a'); await saveBundleSnapshot(db, 'a');
+  const bOf = async (id: string) => (await db.select().from(t.eventSeat).where(eq(t.eventSeat.seatId, id)))[0].bundle;
+  const k = await bOf('5-1');
+  const mates = (await db.select().from(t.eventSeat).where(eq(t.eventSeat.bundle, k!))).map((x) => x.seatId);
+  const r = await cashSale(db, 'a', { seatIds: ['5-1'], name: 'x', amount: 100, receiver: 'r', mailTo: 'a@b.co', inv: { type: 'none' } });
+  expect(await bOf(mates[1])).toBe(null);
+  expect((await cashCancel(db, 'a', r.orderId, '劃錯')).regrouped).toBe(1);
+  expect(await Promise.all(mates.map(bOf))).toEqual(mates.map(() => k));
+  // 舊的：沒記錄 → 用存檔補
+  const r2 = await cashSale(db, 'a', { seatIds: ['5-1'], name: 'x', amount: 100, receiver: 'r', mailTo: 'a@b.co', inv: { type: 'none' } });
+  await db.delete(t.appSetting).where(eq(t.appSetting.key, `cashb.${r2.orderId}`));
+  // 模擬舊版刪除：不放回
+  const { freeSeatsOf } = await import('@/lib/booking');
+  await db.update(t.orders).set({ status: 'cancelled' }).where(eq(t.orders.id, r2.orderId)); await freeSeatsOf(db as never, [r2.orderId]);
+  await db.insert(t.auditLog).values({ actor: 'a', action: 'cash_cancel', target: `order:${r2.orderId}`, detail: JSON.stringify({ seats: ['5-1'] }) });
+  expect(await bOf('5-1')).toBe(null);
+  expect((await cashRegroupDeleted(db, 'a')).groups).toBe(1);
+  expect(await Promise.all(mates.map(bOf))).toEqual(mates.map(() => k));
+  expect((await cashRegroupDeleted(db, 'a')).groups).toBe(0);
   });
 });
 async function uploadEraT() {

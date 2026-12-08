@@ -10,6 +10,7 @@ import { randomInt } from 'node:crypto';
 import { and, eq, inArray } from 'drizzle-orm';
 import type { Db } from '@/db/client';
 import * as t from '@/db/schema';
+const SNAP_SAVED = 'bundle.saved'; // 同 admin.ts（不 import，避免循環）
 import { BookingError, freeSeatsOf, type ViewSeatStatus } from './booking';
 import { seatLabel } from './layout';
 import { isGearUsage } from './gear';
@@ -122,6 +123,13 @@ export async function cashSale(db: Db, actor: string, v: CashInput) {
     }).returning();
     const orderNo = `C${ev.id}-${String(o0.id).padStart(5, '0')}`;
     await tx.update(t.orders).set({ orderNo }).where(eq(t.orders.id, o0.id));
+    // 12-08：劃位會拆掉 2 樓連座分組（雙人、四人套票…），先記下來，刪除這筆時放回去
+    const bks = (await tx.select({ b: t.eventSeat.bundle }).from(t.eventSeat).where(and(eq(t.eventSeat.eventId, ev.id), inArray(t.eventSeat.seatId, ids)))).map((x) => x.b).filter((b): b is string => !!b);
+    if (bks.length) {
+      const mem = await tx.select({ id: t.eventSeat.seatId, b: t.eventSeat.bundle }).from(t.eventSeat).where(and(eq(t.eventSeat.eventId, ev.id), inArray(t.eventSeat.bundle, [...new Set(bks)])));
+      const value = JSON.stringify(Object.fromEntries(mem.map((m) => [m.id, m.b])));
+      await tx.insert(t.appSetting).values({ key: `cashb.${o0.id}`, value }).onConflictDoUpdate({ target: t.appSetting.key, set: { value } });
+    }
     const { ids: got } = await takeSeats(tx, ev.id, ids, o0.id);
     const each = Math.floor(v.amount / got.length);
     await tx.insert(t.orderSeat).values(got.map((seatId, i) => ({ orderId: o0.id, seatId, unitPrice: each + (i === 0 ? v.amount - each * got.length : 0), holderName: (i === 0 ? name : `${name}${String(i + 1).padStart(2, '0')}`).slice(0, 60), holderId4: '' })));
@@ -205,12 +213,13 @@ export async function cashCancel(db: Db, actor: string, orderId: number, reason:
     const seats = await tx.select({ seatId: t.orderSeat.seatId }).from(t.orderSeat).where(eq(t.orderSeat.orderId, o.id));
     await tx.update(t.orders).set({ status: 'cancelled', closedReason: 'admin_cancel', holdUntil: null }).where(eq(t.orders.id, o.id));
     await freeSeatsOf(tx, [o.id]);
+    const regrouped = await restoreBundles(tx, ev.id, o.id, seats.map((x) => x.seatId));
     await tx.delete(t.notification).where(and(eq(t.notification.orderId, o.id), eq(t.notification.status, 'queued')));
     await tx.update(t.inviteLink).set({ status: 'disabled' }).where(eq(t.inviteLink.id, o.linkId));
     const stamp = new Date().toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
     await tx.update(t.preorder).set({ status: 'cancelled', note: `${po.note ? `${po.note}\n` : ''}${stamp} ${actor} 刪除：${why}`.slice(-1000) }).where(eq(t.preorder.id, po.id));
     await tx.insert(t.auditLog).values({ actor, action: 'cash_cancel', target: `order:${o.id}`, detail: JSON.stringify({ orderNo: o.orderNo, reason: why, seats: seats.map((s) => s.seatId), amount: o.amount }) });
-    return { orderNo: o.orderNo, freed: seats.length };
+    return { orderNo: o.orderNo, freed: seats.length, regrouped };
   });
 }
 
@@ -224,4 +233,53 @@ export async function cashSetCat(db: Db, actor: string, orderId: number, cat: st
   await db.update(t.orders).set({ vipCat: c }).where(eq(t.orders.id, o.id));
   await db.insert(t.auditLog).values({ actor, action: 'cash_cat', target: `order:${o.id}`, detail: JSON.stringify({ orderNo: o.orderNo, from: o.vipCat, to: c }) });
   return { orderNo: o.orderNo, cat: c };
+}
+
+/**
+ * 放回連座分組（12-08）：現金購票劃位時拆掉的 2 樓分組，刪除後照原樣放回。
+ * 先用劃位時記下的（cashb.<orderId>）；舊的（12-08 前）沒記，就用「儲存目前分組」的存檔。
+ * 一組的座位全部都空著、而且還沒被重新分組，才放回；有人已經劃走的組不動。
+ */
+async function restoreBundles(tx: Tx, eventId: number, orderId: number, freed: string[]) {
+  const [own] = await tx.select().from(t.appSetting).where(eq(t.appSetting.key, `cashb.${orderId}`));
+  let map: Record<string, string> = {};
+  try { map = own ? JSON.parse(own.value) : {}; } catch { map = {}; }
+  if (!own) {
+    const [snap] = await tx.select().from(t.appSetting).where(eq(t.appSetting.key, SNAP_SAVED));
+    let all: Record<string, string> = {};
+    try { all = snap ? (JSON.parse(snap.value).map ?? {}) : {}; } catch { all = {}; }
+    const keys = new Set(freed.map((id) => all[id]).filter(Boolean));
+    map = Object.fromEntries(Object.entries(all).filter(([, b]) => keys.has(b)));
+  }
+  const groups = new Map<string, string[]>();
+  for (const [id, b] of Object.entries(map)) groups.set(b, [...(groups.get(b) ?? []), id]);
+  let n = 0;
+  for (const [b, ids] of groups) {
+    if (ids.length < 2) continue;
+    const es = await tx.select().from(t.eventSeat).where(and(eq(t.eventSeat.eventId, eventId), inArray(t.eventSeat.seatId, ids)));
+    if (es.length !== ids.length || es.some((x) => x.status !== 'free' || (x.bundle && x.bundle !== b))) continue;
+    if (es.every((x) => x.bundle === b)) continue; // 已經放回了
+    await tx.update(t.eventSeat).set({ bundle: b }).where(and(eq(t.eventSeat.eventId, eventId), inArray(t.eventSeat.seatId, ids)));
+    n++;
+  }
+  if (own) await tx.delete(t.appSetting).where(eq(t.appSetting.key, `cashb.${orderId}`));
+  return n;
+}
+
+/** 補救（12-08）：12-08 前刪除的現金購票，座位雖然放回可售，但連座分組沒放回；照存檔補回 */
+export async function cashRegroupDeleted(db: Db, actor: string) {
+  const ev = await ev0(db);
+  const logs = await db.select().from(t.auditLog).where(eq(t.auditLog.action, 'cash_cancel'));
+  return db.transaction(async (tx) => {
+    let groups = 0;
+    for (const l of logs) {
+      let d: { seats?: string[] } = {};
+      try { d = JSON.parse(l.detail ?? '{}'); } catch { continue; }
+      const oid = Number((l.target ?? '').replace('order:', ''));
+      if (!d.seats?.length || !oid) continue;
+      groups += await restoreBundles(tx, ev.id, oid, d.seats);
+    }
+    await tx.insert(t.auditLog).values({ actor, action: 'cash_regroup', target: `event:${ev.id}`, detail: JSON.stringify({ groups }) });
+    return { groups };
+  });
 }

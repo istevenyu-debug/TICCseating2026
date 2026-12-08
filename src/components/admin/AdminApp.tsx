@@ -3739,6 +3739,10 @@ function CashSale() {
         {err && <div className="note err" style={{ marginTop: 8 }}>{err}</div>}
         {done && <div className="note" style={{ marginTop: 8 }}>{done}{printId > 0 && <div style={{ marginTop: 6 }}><a className="btn small pri" href={`/admin/tickets?ids=${printId}`} target="_blank" rel="noreferrer">列印實體票</a> <span className="small muted">買方要拿實體票時按這裡（A4 一頁 4 張，每張有 QR，門口照樣掃）</span></div>}</div>}
         {list && list.length > 0 && <details style={{ marginTop: 10 }}><summary>現金購票紀錄（{list.filter((x) => x.status === 'paid').length} 筆・合計 NT${list.filter((x) => x.status === 'paid').reduce((a, x) => a + x.amount, 0).toLocaleString('en-US')}）</summary>
+          {list.some((x) => x.status !== 'paid') && <div className="small" style={{ margin: '6px 0' }}>
+            <button className="btn small" disabled={busy} onClick={async () => { setErr(''); setBusy(true); const r = await post<{ groups: number }>({ action: 'cash.regroup' }); setBusy(false); if (r.ok) { setMsg({ kind: 'ok', text: r.data.groups ? `已放回 ${r.data.groups} 組連座分組` : '沒有需要放回的分組（可能已經放回、或座位已被劃走）' }); await refresh(); await act({ action: 'cash.list' }); } else setErr(r.message); }}>放回已刪除那幾筆的連座分組</button>
+            <span className="muted">　12/8 之前刪除的，座位有放回可售，但 2 樓雙人／四人等連座分組沒有放回，按一次補回。</span>
+          </div>}
           {list.map((x) => (
             <div key={x.no} className="small" style={{ borderTop: '1px solid #e3e7ef', padding: '8px 0' }}>
               <div><b>{x.name}</b>　<span className="mono">{x.no}</span>　<b>NT${x.amount.toLocaleString('en-US')}</b>　{x.status === 'paid' ? `發票 ${x.invoice}` : <span className="err-text">已刪除</span>}
@@ -3753,7 +3757,7 @@ function CashSale() {
                 <button className="btn small" disabled={busy || !(resendTo[x.orderId] ?? '').trim()} onClick={() => resend(x.orderId)}>重寄 QR</button>
               </div>}
               {x.status === 'paid' && <div style={{ marginTop: 4 }}><ReasonCancel label="刪除這筆（座位放回可售）" go="確定刪除" hint="座位放回可售、這筆的 QR 失效，不會寄信給買方。發票已開立的要先到「十、電子發票」作廢。刪除後可重新劃位。"
-                onGo={async (reason) => { setErr(''); const r = await post<{ orderNo: string; freed: number }>({ action: 'cash.cancel', orderId: x.orderId, reason }); if (r.ok) { setMsg({ kind: 'ok', text: `已刪除 ${r.data.orderNo}，${r.data.freed} 席放回可售` }); await refresh(); await act({ action: 'cash.list' }); } else setErr(r.message); }} /></div>}
+                onGo={async (reason) => { setErr(''); const r = await post<{ orderNo: string; freed: number; regrouped: number }>({ action: 'cash.cancel', orderId: x.orderId, reason }); if (r.ok) { setMsg({ kind: 'ok', text: `已刪除 ${r.data.orderNo}，${r.data.freed} 席放回可售${r.data.regrouped ? `，連座分組放回 ${r.data.regrouped} 組` : ''}` }); await refresh(); await act({ action: 'cash.list' }); } else setErr(r.message); }} /></div>}
             </div>
           ))}</details>}
       </>}

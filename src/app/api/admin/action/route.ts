@@ -35,7 +35,7 @@ import { groupSeatsExport } from '@/lib/joinSeats';
 import { cancelUpgrade, createUpgrade } from '@/lib/upgrade';
 import { previewImport, runImport, sendImportMails, stickerRows } from '@/lib/vipImport';
 import { cancelCharity, createCharity } from '@/lib/charity';
-import { cashSetCat, cashCancel, cashResend, cashSale, cashSeatMap, listCash } from '@/lib/cash';
+import { cashRegroupDeleted, cashSetCat, cashCancel, cashResend, cashSale, cashSeatMap, listCash } from '@/lib/cash';
 import { reminderView, saveReminder, testReminder } from '@/lib/reminder';
 import { setVipCard, vipCardAction } from '@/lib/vipCard';
 import { invoiceLookup, invoicePrintUrl, backfillInvoices, createForPreorder, editInvoiceBuyer, issueBatch, recheckInvoice, saveEinvConfig, voidInvoice } from '@/lib/einvoice';
@@ -111,6 +111,7 @@ const action = z.discriminatedUnion('action', [
   z.object({ action: z.literal('reminder.test'), to: z.string().max(120) }),
   z.object({ action: z.literal('cash.map') }),
   z.object({ action: z.literal('cash.list') }),
+  z.object({ action: z.literal('cash.regroup') }),
   z.object({ action: z.literal('cash.cat'), orderId: z.number().int().positive(), cat: z.string().max(10) }),
   z.object({ action: z.literal('cash.cancel'), orderId: z.number().int().positive(), reason: z.string().max(100) }),
   z.object({ action: z.literal('cash.resend'), orderId: z.number().int().positive(), to: z.string().max(120) }),
@@ -357,6 +358,7 @@ export async function POST(req: Request) {
       case 'reminder.test': { mustBeAdmin(); const r = await testReminder(db, who, a.to, joinBase(req)); await dispatchQueued(db); await dispatchQueued(db); return r; }
       case 'cash.map': mustBeAdmin(); return cashSeatMap(db);
       case 'cash.list': mustBeAdmin(); return listCash(db);
+      case 'cash.regroup': mustBeAdmin(); return cashRegroupDeleted(db, who);
       case 'cash.cat': mustBeAdmin(); return cashSetCat(db, who, a.orderId, a.cat);
       case 'cash.cancel': mustBeAdmin(); return cashCancel(db, who, a.orderId, a.reason);
       case 'cash.resend': { mustBeAdmin(); const r = await cashResend(db, who, a.orderId, a.to); return { ...r, delivery: await deliver(db, { orderId: a.orderId }) }; }
