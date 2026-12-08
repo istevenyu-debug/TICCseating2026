@@ -317,6 +317,7 @@ select.need { border-color: var(--red); }
 .cs-seat .cs-no { font-size: .75em; color: #333; }
 .cs-seat .cs-box { font-size: 1.15em; }
 .cs-seat .cs-sq { display: block; border: .45mm solid #111; border-radius: .6mm; background: #fff; margin-top: .4mm; }
+.cs-seat .cs-tri { display: block; margin-top: .4mm; }
 .cs-none { background: #e4e4e4; color: #888; border-color: #ddd; }
 .cs-paper { background: #fff6d6; }
 .cs-in { background: #d9d9d9; }

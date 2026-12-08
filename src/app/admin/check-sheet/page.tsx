@@ -74,7 +74,7 @@ function Panel({ seats, cw, ch, lab, caption, boxMm }: { seats: SheetSeat[]; cw:
             <div key={s.id} className={`cs-seat cs-${s.kind}${s.entered ? ' cs-in' : ''}`} style={{ gridColumn: col(s.x), gridRow: gr + 1, fontSize: `${font}pt` }}>
               <span className="cs-no" style={boxMm ? { fontSize: '1em', fontWeight: 700 } : undefined}>{s.seatNo}</span>
               {boxMm && s.kind === 'qr' && !s.entered
-                ? <span className="cs-sq" style={{ width: `${boxMm}mm`, height: `${boxMm}mm` }} />
+                ? <svg className="cs-tri" viewBox="0 0 20 18" style={{ width: `${boxMm}mm`, height: `${boxMm * 0.9}mm` }}><polygon points="10,1.2 18.8,16.8 1.2,16.8" fill="#fff" stroke="#111" strokeWidth="1.6" strokeLinejoin="round" /></svg>
                 : <span className="cs-box">{s.kind === 'qr' ? (s.entered ? '✓' : '☐') : s.kind === 'paper' ? '紙' : ''}</span>}
             </div>
           )),
@@ -119,7 +119,7 @@ function SheetView({ s, ev, now }: { s: Sheet; ev: { name: string }; now: string
         <h1>{s.title}</h1>
         {s.era
           ? <><div>{ev.name}・列印 {tw(now)}・年代售出 {s.qr} 席（依年代名單{s.era.at ? ` ${tw(s.era.at)} 上傳` : ''}）</div>
-            <div className="cs-legend">☐ 年代已售（入場後打勾）　空白＝年代名單沒有（未售）　框＝同一張年代訂單（標訂單末 4 碼）　位置照座號排列，實際走道以現場為準</div></>
+            <div className="cs-legend">△ 年代已售（入場後在三角形裡打勾）　灰底只有座號＝年代名單沒有（未售）　框＝同一張年代訂單（標訂單末 4 碼）　位置照座號排列，實際走道以現場為準</div></>
           : <><div>{ev.name}・列印 {tw(now)}・本系統 QR {s.qr} 席・列印時已入場 {s.entered} 席</div>
             <div className="cs-legend">☐ 未入場（入場後打勾）　✓ 列印時已入場　紙＝持紙本票　灰色＝非本系統票（年代票、未售）　框＝同一位買方（三樓為同一群）</div></>}
       </div>

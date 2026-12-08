@@ -17,7 +17,7 @@ export interface Sheet { key: string; title: string; orient: 'land' | 'port'; st
 /**
  * 12-08：4F、5F 紙本驗票（年代票）。系統沒有 4F／5F 座位圖，照年代售出明細的「排、號」排位置：
  * TICC 編號＝1 號在中間，單號往左、雙號往右。每層分 5 張：左側區（35 以上單號）、左區（11–33 單號）、中區（1–10）、右區（12–34 雙號）、右側區（36 以上雙號）。
- * 只印年代賣出的座位（沒賣的留空）；同一張年代訂單相鄰的框起來、標訂單末 4 碼。年代 QR 不含座位，所以不印「列印時已入場」。
+ * 年代賣出的座位印△（入場後打勾）；沒賣的也印格子＋座號（灰底，12-09）；同一張年代訂單相鄰的框起來、標訂單末 4 碼。年代 QR 不含座位，所以不印「列印時已入場」。
  */
 const ERA_BLOCKS: { b: string; name: string; has: (n: number) => boolean; x: (n: number) => number }[] = [
   { b: 'L2', name: '左側區（35 號以上單號）', has: (n) => n % 2 === 1 && n >= 35, x: (n) => 200 - (n - 35) / 2 },
@@ -31,16 +31,35 @@ async function eraSheets(db: Db, eventId: number): Promise<Sheet[]> {
   const at = rows.reduce<Date | null>((a, x) => (!a || x.updatedAt > a ? x.updatedAt : a), null);
   const num = (v: string) => { const m = v.match(/\d+/); return m ? +m[0] : NaN; };
   const out: Sheet[] = [];
+  // 12-09：沒賣的座位也要印格子＋座號（灰底、不打勾）。系統沒有 4F／5F 座位圖，
+  // 每排每區的範圍＝這區起始號到「這排在這區出現過的最大號」（含已退的票）；這排這區一張都沒有就用最近一排的。
+  const everAll = await db.select({ floor: t.joinEraTicket.floor, rowNo: t.joinEraTicket.rowNo, seatNo: t.joinEraTicket.seatNo }).from(t.joinEraTicket).where(eq(t.joinEraTicket.eventId, eventId));
   for (const fl of ['4F', '5F']) {
-    const mine = rows.filter((r) => eraFloorOf(r.floor) === fl && Number.isFinite(num(r.rowNo)) && Number.isFinite(num(r.seatNo)) && !/輪椅/.test(r.floor + r.seatNo));
+    const ok = (r: { floor: string; rowNo: string; seatNo: string }) => eraFloorOf(r.floor) === fl && Number.isFinite(num(r.rowNo)) && Number.isFinite(num(r.seatNo)) && !/輪椅/.test(r.floor + r.seatNo);
+    const mine = rows.filter(ok);
+    const ever = everAll.filter(ok);
+    const allRows = [...new Set(ever.map((r) => num(r.rowNo)))].sort((a, b) => a - b);
     for (const eb of ERA_BLOCKS) {
       const seats: SheetSeat[] = mine.filter((r) => eb.has(num(r.seatNo))).map((r) => ({
         id: `${fl}-${num(r.rowNo)}-${num(r.seatNo)}`, x: eb.x(num(r.seatNo)), y: num(r.rowNo), rowNo: num(r.rowNo), seatNo: String(num(r.seatNo)), block: eb.b,
         kind: 'qr' as Kind, key: `e${r.orderNo}`, name: `…${r.orderNo.slice(-4)}`, entered: false,
       }));
-      if (!seats.length) continue;
+      const seen = new Map<number, number>(); // 排 → 這區最大號
+      for (const r of ever) if (eb.has(num(r.seatNo))) seen.set(num(r.rowNo), Math.max(seen.get(num(r.rowNo)) ?? 0, num(r.seatNo)));
+      if (!seen.size) continue;
+      const start = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 35, 36].find((n) => eb.has(n))!;
+      const have = new Set(seats.map((x) => x.id));
+      for (const rn of allRows) {
+        const near = [...seen.keys()].sort((a, b) => Math.abs(a - rn) - Math.abs(b - rn) || a - b)[0];
+        const max = seen.get(rn) ?? seen.get(near)!;
+        for (let n = start; n <= max; n++) {
+          if (!eb.has(n) || have.has(`${fl}-${rn}-${n}`)) continue;
+          seats.push({ id: `${fl}-${rn}-${n}`, x: eb.x(n), y: rn, rowNo: rn, seatNo: String(n), block: eb.b, kind: 'none', key: '', name: '', entered: false });
+        }
+      }
+      if (!seats.some((x) => x.kind === 'qr')) continue;
       out.push({ key: `${fl.toLowerCase()}-${eb.b}`, title: `${fl}・${eb.name}`, orient: 'port', stack: false, seats,
-        minX: Math.min(...seats.map((s) => s.x)), maxX: Math.max(...seats.map((s) => s.x)), qr: seats.length, entered: 0, era: { at: at ? at.toISOString() : null } });
+        minX: Math.min(...seats.map((s) => s.x)), maxX: Math.max(...seats.map((s) => s.x)), qr: seats.filter((x) => x.kind === 'qr').length, entered: 0, era: { at: at ? at.toISOString() : null } });
     }
   }
   return out;
