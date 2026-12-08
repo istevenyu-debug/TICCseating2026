@@ -3646,14 +3646,14 @@ function Vips() {
 
 /* ---------- 現金購票（12-01）：後台直接劃位、收現金；QR 寄給自己 ---------- */
 type CashMap = { free: number; zones: { id: number; name: string; color: string; gift: boolean }[]; seats: { id: string; floor: string; label: string; status: string; zoneId: number }[] };
-type CashRow = { orderId: number; no: string; name: string; amount: number; receiver: string; by: string; at: string; seats: string[]; status: string; invoice: string; note: string };
+type CashRow = { orderId: number; no: string; name: string; cat: string; amount: number; receiver: string; by: string; at: string; seats: string[]; status: string; invoice: string; note: string };
 function CashSale() {
   const { st, act, setMsg } = useAdmin();
   const [open, setOpen] = useState(false);
   const [map, setMap] = useState<CashMap | null>(null);
   const [floor, setFloor] = useState<'2M' | '3F'>('2M');
   const [pick, setPick] = useState<string[]>([]);
-  const [f, setF] = useState({ name: '', phone: '', email: '', amount: '', receiver: '', memo: '', mailTo: '', inv: 'none', code: '', title: '', invEmail: '', later: false });
+  const [f, setF] = useState({ name: '', phone: '', email: '', amount: '', receiver: '', memo: '', mailTo: '', inv: 'none', code: '', title: '', invEmail: '', later: false, cat: '' });
   const [list, setList] = useState<CashRow[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [sure, setSure] = useState(false);
@@ -3684,7 +3684,7 @@ function CashSale() {
     if (!sure) { setSure(true); return; }
     setSure(false); setBusy(true); setErr(''); setDone('');
     const r = await post<{ orderId: number; orderNo: string; seats: string; to: string; n: number; invoice: { status: string; invoiceNo?: string; error?: string | null } | null }>({
-      action: 'cash.sale', seatIds: pick, name: f.name, phone: f.phone, email: f.email, amount, receiver: f.receiver, memo: f.memo, mailTo: f.mailTo,
+      action: 'cash.sale', seatIds: pick, name: f.name, phone: f.phone, email: f.email, amount, receiver: f.receiver, memo: f.memo, mailTo: f.mailTo, cat: f.cat,
       inv: { type: f.inv, code: f.code, title: f.title, email: f.invEmail, later: f.later },
     });
     setBusy(false);
@@ -3694,7 +3694,7 @@ function CashSale() {
     setPrintId(r.data.orderId);
     setDone(`已完成 ${r.data.orderNo}：${r.data.seats}（${r.data.n} 席，NT$${amount.toLocaleString('en-US')}）。QR 已寄到 ${r.data.to}。${!iv ? '不開發票。' : iv.status === 'issued' ? `發票 ${iv.invoiceNo} 已開立。` : iv.status === 'pending' ? '發票待開（照電子發票設定，由會計開立）。' : iv.status === 'off' ? '電子發票沒有啟用，沒有開。' : `發票開立失敗：${iv.error ?? ''}（可到發票清單重開）`}`);
     setMsg({ kind: 'ok', text: `現金購票完成 ${r.data.orderNo}` });
-    setPick([]); setF((x) => ({ ...x, name: '', phone: '', email: '', amount: '', memo: '', inv: 'none', code: '', title: '', invEmail: '', later: false }));
+    setPick([]); setF((x) => ({ ...x, name: '', phone: '', email: '', amount: '', memo: '', inv: 'none', code: '', title: '', invEmail: '', later: false, cat: '' }));
     await refresh(); await act({ action: 'cash.list' }); // 順便重新載入後台（座位圖、銷售總表）
   }
   return (
@@ -3716,6 +3716,9 @@ function CashSale() {
           <label className="f">手機（選填）<input value={f.phone} maxLength={20} onChange={(e) => setF({ ...f, phone: e.target.value })} /></label>
           <label className="f">買方 Email（選填）<input type="email" value={f.email} maxLength={120} onChange={(e) => setF({ ...f, email: e.target.value })} /></label>
           <label className="f">收到金額 NT$<input inputMode="numeric" value={f.amount} onChange={(e) => { setSure(false); setF({ ...f, amount: e.target.value }); }} placeholder="例：3000" /></label>
+          <label className="f">類別（銷售總表分類）<select value={f.cat} onChange={(e) => { setSure(false); setF({ ...f, cat: e.target.value }); }}>
+            <option value="">一般買方</option><option value="網紅">網紅</option><option value="記者">記者</option>
+          </select></label>
           <label className="f">收款人（誰收的現金）<input value={f.receiver} maxLength={40} onChange={(e) => { setSure(false); setF({ ...f, receiver: e.target.value }); }} /></label>
           <label className="f">備註（選填）<input value={f.memo} maxLength={200} onChange={(e) => setF({ ...f, memo: e.target.value })} /></label>
           <label className="f">電子發票<select value={f.inv} onChange={(e) => { setSure(false); setF({ ...f, inv: e.target.value }); }}>
@@ -3728,7 +3731,7 @@ function CashSale() {
           {f.inv === 'company' && <label className="f">公司抬頭<input value={f.title} maxLength={60} onChange={(e) => setF({ ...f, title: e.target.value })} /></label>}
           <label className="f">QR 寄到（您的 Email）<input type="email" value={f.mailTo} maxLength={120} onChange={(e) => setF({ ...f, mailTo: e.target.value })} /></label>
         </div>
-        {sure && <div className="note small" style={{ marginTop: 8 }}>請核對：<b>{f.name}</b>・{pick.length} 席（{pick.map(label).join('、')}）・<b>NT${(amount || 0).toLocaleString('en-US')}</b>・收款人 <b>{f.receiver}</b>・發票 {f.inv === 'none' ? '不開' : `${INV_TYPES.find((x) => x.id === f.inv)?.name}${f.later ? '（暫時不開，放待開）' : ''}`}・QR 寄到 {f.mailTo}</div>}
+        {sure && <div className="note small" style={{ marginTop: 8 }}>請核對：<b>{f.name}</b>・{pick.length} 席（{pick.map(label).join('、')}）・<b>NT${(amount || 0).toLocaleString('en-US')}</b>{f.cat ? `・${f.cat}` : ''}・收款人 <b>{f.receiver}</b>・發票 {f.inv === 'none' ? '不開' : `${INV_TYPES.find((x) => x.id === f.inv)?.name}${f.later ? '（暫時不開，放待開）' : ''}`}・QR 寄到 {f.mailTo}</div>}
         <div className="row" style={{ gap: 6, marginTop: 8 }}>
           <button className="btn pri" disabled={busy || !ready} onClick={submit}>{sure ? '確定，完成現金購票' : '送出'}</button>
           <button className="btn" onClick={() => { setOpen(false); setPick([]); setSure(false); setErr(''); setDone(''); }}>收起</button>
@@ -3738,7 +3741,11 @@ function CashSale() {
         {list && list.length > 0 && <details style={{ marginTop: 10 }}><summary>現金購票紀錄（{list.filter((x) => x.status === 'paid').length} 筆・合計 NT${list.filter((x) => x.status === 'paid').reduce((a, x) => a + x.amount, 0).toLocaleString('en-US')}）</summary>
           {list.map((x) => (
             <div key={x.no} className="small" style={{ borderTop: '1px solid #e3e7ef', padding: '8px 0' }}>
-              <div><b>{x.name}</b>　<span className="mono">{x.no}</span>　<b>NT${x.amount.toLocaleString('en-US')}</b>　{x.status === 'paid' ? `發票 ${x.invoice}` : <span className="err-text">已刪除</span>}</div>
+              <div><b>{x.name}</b>　<span className="mono">{x.no}</span>　<b>NT${x.amount.toLocaleString('en-US')}</b>　{x.status === 'paid' ? `發票 ${x.invoice}` : <span className="err-text">已刪除</span>}
+                {x.status === 'paid' && <select className="small" style={{ marginLeft: 6 }} value={x.cat} disabled={busy} title="銷售總表分類"
+                  onChange={async (e) => { setErr(''); const r = await post<{ orderNo: string; cat: string }>({ action: 'cash.cat', orderId: x.orderId, cat: e.target.value }); if (r.ok) { setMsg({ kind: 'ok', text: `${r.data.orderNo} 類別改成「${r.data.cat || '一般買方'}」` }); await refresh(); await act({ action: 'cash.list' }); } else setErr(r.message); }}>
+                  <option value="">一般買方</option><option value="網紅">網紅</option><option value="記者">記者</option>
+                </select>}</div>
               <div className="muted">{x.seats.join('、')}・收款 {x.receiver}・{x.by} {new Date(x.at).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</div>
               {x.status === 'paid' && <div className="row" style={{ gap: 6, marginTop: 4 }}>
                 <a className="btn small" href={`/admin/tickets?ids=${x.orderId}`} target="_blank" rel="noreferrer">列印實體票</a>

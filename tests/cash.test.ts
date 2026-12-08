@@ -5,7 +5,7 @@ import { createEvent, seedVenue } from '@/db/seed';
 import * as t from '@/db/schema';
 import { ensureFloor3 } from '@/lib/floor';
 import { presetFloor3 } from '@/lib/join';
-import { cashCancel, cashResend, cashSale, cashSeatMap, listCash } from '@/lib/cash';
+import { cashSetCat, cashCancel, cashResend, cashSale, cashSeatMap, listCash } from '@/lib/cash';
 import { editInvoiceBuyer } from '@/lib/einvoice';
 import { createVip } from '@/lib/vip';
 import { saveEinvConfig } from '@/lib/einvoice';
@@ -138,4 +138,32 @@ describe('現金購票（12-01）', () => {
     expect(r3.invoice?.status).toBe('issued');
     expect(await msg(cashCancel(db, '網管', r3.orderId, '劃錯'))).toContain('作廢');
   });
+
+  it('12-08：現金購票分類（網紅／記者）＋銷售總表分類、收費／未收費、單價報表（年代收／自己收）', async () => {
+    const side = (await db.select({ id: t.venueSeat.id }).from(t.venueSeat).where(and(eq(t.venueSeat.floor, '3F'), eq(t.venueSeat.block, 'R2'))).limit(2)).map((x) => x.id);
+    expect(await msg(cashSale(db, '網管', { ...base, seatIds: ['6-1'], cat: '老闆' }))).toContain('類別');
+    const a = await cashSale(db, '網管', { ...base, seatIds: ['6-1', '6-2'], amount: 0, cat: '網紅' });
+    const b = await cashSale(db, '網管', { ...base, seatIds: ['6-3'], amount: 0 });
+    await cashSale(db, '網管', { ...base, seatIds: ['6-4', '6-5'], amount: 6000 });
+    expect((await listCash(db)).find((x) => x.orderId === b.orderId)?.cat).toBe('');
+    expect(await cashSetCat(db, '網管', b.orderId, '記者')).toMatchObject({ cat: '記者' });
+    await createVip(db, 'admin', { name: '某單位', phone: '0912345678', email: 'b@example.com', seatIds: [side[0]], mode: 'none' as never, cat: '公益' });
+    await createVip(db, 'admin', { name: '貴賓', phone: '0912345678', email: 'v@example.com', seatIds: ['7-1'], mode: 'none' as never, cat: 'VIP' });
+    await uploadEraT();
+    const d = (await salesOverview(db))!.detail;
+    const m2 = d.byArea.find((x) => x.area === '2M')!;
+    const cat = (area: typeof m2, c: string) => area.rows.find((x) => x.cat === c);
+    expect([cat(m2, '網紅')?.n, cat(m2, '記者')?.n, cat(m2, 'VIP')?.n, cat(m2, '現金購票')?.n]).toEqual([2, 1, 1, 2]);
+    expect([m2.paidN, m2.freeN, m2.ours, m2.amount]).toEqual([2, 4, 2, 6000]);
+    expect(cat(d.byArea.find((x) => x.area === '3F 兩側')!, '公益')?.n).toBe(1);
+    const f4 = d.byArea.find((x) => x.area === '4F')!;
+    expect([f4.era, f4.freeN, f4.amount]).toEqual([3, 1, 2000 * 2 + 1500]);
+    expect(d.payers.map((p) => [p.payer, p.n, p.amount])).toEqual([['自己收', 2, 6000], ['年代收', 3, 5500]]);
+    expect(d.payers[1].rows.map((x) => [x.area, x.price, x.n])).toEqual([['4F', 2000, 2], ['4F', 1500, 1]]);
+  });
 });
+async function uploadEraT() {
+  const { uploadEra } = await import('@/lib/joinQueue');
+  const tk = (i: number, price: number) => ({ ticketNo: `T${i}`, orderNo: `O${i}`, floor: '4樓', row: '30', seat: String(i), price, status: 'sold' as const, soldAt: null });
+  await uploadEra(db, '網管', [{ orderNo: 'O1', qty: 1, status: 'sold' }], new Date(), '', [tk(1, 2000), tk(2, 2000), tk(3, 1500), tk(4, 0)]);
+}

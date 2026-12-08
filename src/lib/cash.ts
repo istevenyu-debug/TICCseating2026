@@ -69,7 +69,11 @@ export type CashInput = {
   seatIds: string[]; name: string; phone?: string; email?: string; amount: number; receiver: string; memo?: string;
   inv: { type: 'none' | InvType; code?: string; title?: string; email?: string; later?: boolean };
   mailTo: string;
+  /** 類別（12-08）：''＝一般買方、網紅、記者（銷售總表分類用；存在 orders.vipCat，vip 仍是 false） */
+  cat?: string;
 };
+export const CASH_CATS = ['網紅', '記者'] as const;
+const cashCat = (c: string | undefined) => { const x = (c ?? '').trim(); if (x && !(CASH_CATS as readonly string[]).includes(x)) throw new BookingError('INVALID', '類別只能是一般、網紅、記者'); return x; };
 
 /** 現金購票：劃位、記收款、（可選）開發票、QR 寄給操作的人 */
 export async function cashSale(db: Db, actor: string, v: CashInput) {
@@ -85,6 +89,7 @@ export async function cashSale(db: Db, actor: string, v: CashInput) {
   if (!receiver) throw new BookingError('INVALID', '請填收款人（誰收的現金）');
   if (!EMAIL.test(mailTo)) throw new BookingError('INVALID', 'QR 要寄到的 Email 格式不對');
   if (buyerEmail && !EMAIL.test(buyerEmail)) throw new BookingError('INVALID', '買方 Email 格式不對');
+  const cat = cashCat(v.cat);
   const invType = v.inv.type;
   const invCode = (v.inv.code ?? '').trim().toUpperCase();
   const invTitle = (v.inv.title ?? '').trim().slice(0, 60);
@@ -112,7 +117,7 @@ export async function cashSale(db: Db, actor: string, v: CashInput) {
     const note = `現金購票 NT$${v.amount.toLocaleString('en-US')}・收款人 ${receiver}${v.memo?.trim() ? `・${v.memo.trim()}` : ''}`.slice(0, 300);
     const [lk] = await tx.insert(t.inviteLink).values({ eventId: ev.id, code, kind: 'cash', name, phone: v.phone ?? '', quota: ids.length, expiresAt, note, floor: pick[0]!.floor }).returning();
     const [o0] = await tx.insert(t.orders).values({
-      eventId: ev.id, linkId: lk.id, comboId: await cashCombo(tx, ev.id), sets: 1, status: 'paid', amount: v.amount, vip: false, notifyMode: 'none',
+      eventId: ev.id, linkId: lk.id, comboId: await cashCombo(tx, ev.id), sets: 1, status: 'paid', amount: v.amount, vip: false, vipCat: cat, notifyMode: 'none',
       buyerName: name, buyerPhone: v.phone || null, buyerEmail: buyerEmail || null, submittedAt: new Date(), seenAt: new Date(),
     }).returning();
     const orderNo = `C${ev.id}-${String(o0.id).padStart(5, '0')}`;
@@ -159,7 +164,7 @@ export async function listCash(db: Db) {
     const inv = mine.filter((x) => x.status !== 'void').at(-1);
     return {
       orderId: o?.id ?? 0, no: p.no, name: p.name, amount: p.amount, receiver: (p.paidOkBy ?? '').replace(/^現金・/, ''), by: p.confirmedBy ?? '', at: p.createdAt.toISOString(), note: p.note,
-      status: o?.status ?? 'cancelled', seats: seats.filter((s) => s.orderId === o?.id).map((s) => seatLabel(s)),
+      status: o?.status ?? 'cancelled', cat: o?.vipCat ?? '', seats: seats.filter((s) => s.orderId === o?.id).map((s) => seatLabel(s)),
       invoice: !mine.length ? '沒有發票' : inv ? (inv.status === 'issued' ? inv.invoiceNo : inv.status === 'pending' ? '待開' : '開立失敗') : '已作廢',
     };
   });
@@ -207,4 +212,16 @@ export async function cashCancel(db: Db, actor: string, orderId: number, reason:
     await tx.insert(t.auditLog).values({ actor, action: 'cash_cancel', target: `order:${o.id}`, detail: JSON.stringify({ orderNo: o.orderNo, reason: why, seats: seats.map((s) => s.seatId), amount: o.amount }) });
     return { orderNo: o.orderNo, freed: seats.length };
   });
+}
+
+/** 現金購票改類別（12-08）：一般／網紅／記者 */
+export async function cashSetCat(db: Db, actor: string, orderId: number, cat: string) {
+  const ev = await ev0(db);
+  const c = cashCat(cat);
+  const [o] = await db.select().from(t.orders).where(and(eq(t.orders.id, orderId), eq(t.orders.eventId, ev.id)));
+  const [po] = o ? await db.select().from(t.preorder).where(and(eq(t.preorder.linkId, o.linkId), eq(t.preorder.source, 'cash'))) : [];
+  if (!o || !po || o.vip) throw new BookingError('NOT_FOUND', '找不到這筆現金購票');
+  await db.update(t.orders).set({ vipCat: c }).where(eq(t.orders.id, o.id));
+  await db.insert(t.auditLog).values({ actor, action: 'cash_cat', target: `order:${o.id}`, detail: JSON.stringify({ orderNo: o.orderNo, from: o.vipCat, to: c }) });
+  return { orderNo: o.orderNo, cat: c };
 }

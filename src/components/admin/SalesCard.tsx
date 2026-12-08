@@ -51,8 +51,45 @@ export function SalesCard({ s, act, admin, busy }: { s: SalesOverview | null; ac
                 <td style={{ ...r, fontWeight: 700, whiteSpace: 'nowrap', color: p.left === 0 ? 'var(--red)' : undefined }}>{p.left === 0 ? '售完' : <>{n(p.left)} 組{pct(p.left, p.sold + p.pending + p.owed + p.vip + p.left)}</>}</td>
               </tr>
             ))}
+            {(h.key === '2M' || h.key === '3F側') && (s.detail.byArea.find((a) => a.area === (h.key === '2M' ? '2M' : '3F 兩側'))?.rows ?? [])
+              .filter((x) => !(h.key === '2M' && x.paid && s.twoM.plans.some((p) => p.name === x.cat))).map((x) => (
+              <tr key={`d${x.cat}${x.paid}`} className="small">
+                <td style={{ paddingLeft: 14 }}>{h.key === '2M' ? '2M ' : '3F '}{x.cat}<span className="muted">（{x.paid ? `收費・${x.payer}` : '未收費'}）</span></td>
+                <td style={r}></td><td style={r}>{n(x.n)} 席</td><td style={r}>{x.paid ? <span className="muted">NT${n(x.amount)}</span> : ''}</td>
+              </tr>
+            ))}
           </Fragment>))}
           <tr style={{ fontWeight: 800, borderTop: '2px solid var(--line)' }}><td>全場</td><td style={r}>{n(s.hallSum.total)}</td><td style={r}>{n(s.hallSum.sold)}</td><td style={{ ...r, whiteSpace: 'nowrap' }}>{n(s.hallSum.left)}{pct(s.hallSum.left, s.hallSum.total)}</td></tr>
+        </tbody>
+      </table></div>
+
+      <h4 style={{ margin: '12px 0 4px' }}>樓層收費／未收費席數</h4>
+      <div className="tbl" style={{ overflowX: 'auto' }}><table style={{ width: 'auto' }}>
+        <thead><tr><th style={{ textAlign: 'left' }}>區域</th><th style={r}>收費・自己收</th><th style={r}>收費・年代收</th><th style={r}>未收費</th><th style={r}>金額 NT$</th><th style={{ textAlign: 'left', paddingLeft: 10 }}>未收費細分</th></tr></thead>
+        <tbody>{s.detail.byArea.map((a) => (
+          <tr key={a.area}>
+            <td><b>{a.area}</b>{(a.gear > 0 || a.pending > 0) && <div className="small muted">{[a.gear ? `器材 ${a.gear}（不收費、不入場，另計）` : '', a.pending ? `待確認收款 ${a.pending}` : ''].filter(Boolean).join('・')}</div>}</td>
+            <td style={r}>{a.ours ? n(a.ours) : ''}</td><td style={r}>{a.era ? n(a.era) : ''}</td><td style={r}>{a.freeN ? n(a.freeN) : ''}</td><td style={r}>{n(a.amount)}</td>
+            <td className="small" style={{ paddingLeft: 10, whiteSpace: 'normal', maxWidth: 260 }}>{a.rows.filter((x) => !x.paid).map((x) => `${x.cat} ${n(x.n)}`).join('・')}</td>
+          </tr>
+        ))}
+          <tr style={{ fontWeight: 800, borderTop: '2px solid var(--line)' }}><td>全場</td>
+            <td style={r}>{n(s.detail.payers[0].n)}</td><td style={r}>{n(s.detail.payers[1].n)}</td><td style={r}>{n(s.detail.total.freeN)}</td><td style={r}>{n(s.detail.total.amount)}</td>
+            <td className="small muted" style={{ paddingLeft: 10 }}>{s.detail.total.gear ? `另有器材 ${n(s.detail.total.gear)} 席` : ''}</td></tr>
+        </tbody>
+      </table></div>
+
+      <h4 style={{ margin: '12px 0 4px' }}>單價金額報表</h4>
+      <div className="tbl" style={{ overflowX: 'auto' }}><table style={{ width: 'auto' }}>
+        <thead><tr><th style={{ textAlign: 'left' }}>收款</th><th style={{ textAlign: 'left' }}>區域</th><th style={{ textAlign: 'left' }}>類別</th><th style={r}>單價</th><th style={r}>張數</th><th style={r}>金額 NT$</th></tr></thead>
+        <tbody>{s.detail.payers.map((p) => (<Fragment key={p.payer}>
+          {p.rows.map((x, i) => (
+            <tr key={`${x.area}${x.cat}${x.price}`}><td>{i === 0 ? <b>{p.payer}</b> : ''}</td><td>{x.area}</td><td>{x.cat}</td><td style={r}>{n(x.price)}</td><td style={r}>{n(x.n)}</td><td style={r}>{n(x.amount)}</td></tr>
+          ))}
+          <tr style={{ fontWeight: 700, background: 'var(--soft, #f5f7fb)' }}><td colSpan={4}>{p.payer} 小計</td><td style={r}>{n(p.n)}</td><td style={r}>{n(p.amount)}</td></tr>
+        </Fragment>))}
+          <tr style={{ fontWeight: 800, borderTop: '2px solid var(--line)' }}><td colSpan={4}>合計（收費）</td><td style={r}>{n(s.detail.total.paidN)}</td><td style={r}>{n(s.detail.total.amount)}</td></tr>
+          <tr className="small muted"><td colSpan={6}>未收費 {n(s.detail.total.freeN)} 席（VIP、公益、網紅、記者、贈席、志工、年代 0 元…）不列入金額。自己收的單價是每席實收（組合票照方案分攤）。</td></tr>
         </tbody>
       </table></div>
 

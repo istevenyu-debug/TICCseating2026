@@ -301,7 +301,9 @@ export async function salesOverview(db: Db, now = new Date()) {
 
   const recon = await reconcile(db, ev, { m2, sideSeats, tkAll, hall, expected, eraSoldIds: await eraSoldSet(db, ev.id) });
 
-  return { now: now.toISOString(), expected, recon, twoM: { ...twoM, plans, vipSeats }, era, silver, daily, caps, hall, hallSum,
+  const detail = await breakdown(db, ev.id, [...m2.map((x) => ({ ...x, area: '2M' })), ...sideSeats.map((x) => ({ ...x, area: '3F 兩側' }))], tkAll);
+
+  return { now: now.toISOString(), expected, recon, detail, twoM: { ...twoM, plans, vipSeats }, era, silver, daily, caps, hall, hallSum,
     seatmaps: maps.slice(0, 10).map((m, i) => ({ ...m, thumb: i === 0 ? m.thumb : undefined })),
     hiddenPlans: (await loadCombos(db, ev.id)).filter((c) => hidePlans.includes(c.id)).map((c) => ({ id: c.id, name: c.name })) };
 }
@@ -392,4 +394,73 @@ async function reconcile(db: Db, ev: typeof t.event.$inferSelect, d: {
   if (pend) checks.push(`待確認 ${pend} 席：不算已售、也不算尚可售，所以「已售＋尚可售」會比「總席數」少 ${pend}`);
   const sumSold = rows.reduce((a, r) => a + r.sold, 0), sumExp = rows.reduce((a, r) => a + r.expected, 0);
   return { rows, checks, sumSold, sumExp, expTotal: d.expected.total };
+}
+
+/**
+ * 分類明細＋單價報表（12-08 使用者）：
+ * - 2M、3F 兩側逐席分類：尊榮席、感恩席…（付費方案）、現金購票、VIP、公益、網紅、記者、揪團贈席、志工；器材、待確認另列。
+ * - 年代（3F 中間、4F、5F、輪椅席）照售出明細。
+ * - 每一類分收費／未收費、年代收／自己收；單價報表＝收款方 × 樓層 × 類別 × 單價。
+ */
+type BRow = { area: string; cat: string; payer: '自己收' | '年代收' | ''; paid: boolean; n: number; amount: number };
+type PRow = { payer: '自己收' | '年代收'; area: string; cat: string; price: number; n: number; amount: number };
+const AREA_ORDER = ['2M', '3F 兩側', '3F 中間', '4F', '5F', '輪椅席'];
+async function breakdown(db: Db, eventId: number,
+  seats: { id: string; area: string; cls: SeatClass; orderId: number | null; code: string; vip: boolean | null }[],
+  tkAll: { floor: string; row: string; price: number; status: string }[]) {
+  const oids = [...new Set(seats.filter((x) => x.orderId).map((x) => x.orderId!))];
+  const info = new Map<string, { vip: boolean; cat: string; combo: string; cash: boolean; unit: number }>();
+  for (let i = 0; i < oids.length; i += 1000) {
+    for (const r of await db.select({ seatId: t.orderSeat.seatId, orderId: t.orders.id, vip: t.orders.vip, cat: t.orders.vipCat, combo: t.combo.name, kind: t.inviteLink.kind, unit: t.orderSeat.unitPrice })
+      .from(t.orderSeat).innerJoin(t.orders, eq(t.orders.id, t.orderSeat.orderId)).leftJoin(t.combo, eq(t.combo.id, t.orders.comboId)).leftJoin(t.inviteLink, eq(t.inviteLink.id, t.orders.linkId))
+      .where(inArray(t.orderSeat.orderId, oids.slice(i, i + 1000)))) {
+      info.set(`${r.orderId}|${r.seatId}`, { vip: r.vip, cat: r.cat, combo: r.combo ?? '', cash: r.kind === 'cash', unit: r.unit });
+    }
+  }
+  const rows = new Map<string, BRow>(), prices = new Map<string, PRow>();
+  const gear = new Map<string, number>(), pending = new Map<string, number>();
+  const put = (area: string, cat: string, payer: BRow['payer'], price: number) => {
+    const paid = price > 0;
+    const k = `${area}|${cat}|${payer}|${paid}`;
+    const r = rows.get(k) ?? { area, cat, payer, paid, n: 0, amount: 0 };
+    r.n++; r.amount += price; rows.set(k, r);
+    if (paid && payer) {
+      const pk = `${payer}|${area}|${cat}|${price}`;
+      const p = prices.get(pk) ?? { payer, area, cat, price, n: 0, amount: 0 };
+      p.n++; p.amount += price; prices.set(pk, p);
+    }
+  };
+  for (const x of seats) {
+    if (x.cls === 'gear') { gear.set(x.area, (gear.get(x.area) ?? 0) + 1); continue; }
+    if (x.cls === 'pending') { pending.set(x.area, (pending.get(x.area) ?? 0) + 1); continue; }
+    if (x.cls === 'unsold') continue;
+    const o = x.orderId ? info.get(`${x.orderId}|${x.id}`) : undefined;
+    if (!o) { put(x.area, x.code === 'join-gift' ? '揪團贈席' : x.code === 'join-vol' ? '志工' : '其他佔用', '', 0); continue; }
+    if (o.vip) { put(x.area, !o.cat || o.cat === '招待' ? 'VIP' : o.cat, '', 0); continue; }
+    if (o.cash) { put(x.area, o.cat || (o.unit > 0 ? '現金購票' : '現金 0 元（未分類）'), o.unit > 0 ? '自己收' : '', o.unit); continue; }
+    put(x.area, o.unit > 0 ? (o.combo || '付費') : `${o.combo || '付費'}（贈）`, o.unit > 0 ? '自己收' : '', o.unit);
+  }
+  for (const x of tkAll) {
+    if (x.status !== 'sold') continue;
+    const k = hallKey(x.floor, x.row);
+    const area = /輪椅/.test(k) ? '輪椅席' : k === '3F' ? '3F 中間' : k;
+    put(area, x.price > 0 ? '年代售票' : '年代 0 元', x.price > 0 ? '年代收' : '', x.price);
+  }
+  const ai = (a: string) => { const i = AREA_ORDER.indexOf(a); return i < 0 ? 99 : i; };
+  const areas = [...new Set([...rows.values()].map((r) => r.area).concat([...gear.keys(), ...pending.keys()]))].sort((a, b) => ai(a) - ai(b) || a.localeCompare(b));
+  const list = [...rows.values()];
+  const byArea = areas.map((area) => {
+    const rs = list.filter((r) => r.area === area).sort((a, b) => Number(b.paid) - Number(a.paid) || b.n - a.n);
+    const paid = rs.filter((r) => r.paid), free = rs.filter((r) => !r.paid);
+    const sumN = (xs: BRow[]) => xs.reduce((a, r) => a + r.n, 0);
+    return { area, rows: rs, paidN: sumN(paid), freeN: sumN(free), amount: paid.reduce((a, r) => a + r.amount, 0),
+      era: sumN(rs.filter((r) => r.payer === '年代收')), ours: sumN(rs.filter((r) => r.payer === '自己收')), gear: gear.get(area) ?? 0, pending: pending.get(area) ?? 0 };
+  });
+  const plist = [...prices.values()].sort((a, b) => (a.payer === b.payer ? 0 : a.payer === '年代收' ? 1 : -1) || ai(a.area) - ai(b.area) || b.price - a.price);
+  const payers = (['自己收', '年代收'] as const).map((payer) => {
+    const xs = plist.filter((p) => p.payer === payer);
+    return { payer, rows: xs, n: xs.reduce((a, p) => a + p.n, 0), amount: xs.reduce((a, p) => a + p.amount, 0) };
+  });
+  const tot = (k: 'paidN' | 'freeN' | 'amount' | 'gear' | 'pending') => byArea.reduce((a, r) => a + r[k], 0);
+  return { byArea, payers, total: { paidN: tot('paidN'), freeN: tot('freeN'), amount: tot('amount'), gear: tot('gear'), pending: tot('pending') } };
 }
