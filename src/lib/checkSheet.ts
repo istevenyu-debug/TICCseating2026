@@ -39,7 +39,7 @@ async function eraSheets(db: Db, eventId: number): Promise<Sheet[]> {
         kind: 'qr' as Kind, key: `e${r.orderNo}`, name: `…${r.orderNo.slice(-4)}`, entered: false,
       }));
       if (!seats.length) continue;
-      out.push({ key: `${fl.toLowerCase()}-${eb.b}`, title: `${fl}・${eb.name}`, orient: 'land', stack: false, seats,
+      out.push({ key: `${fl.toLowerCase()}-${eb.b}`, title: `${fl}・${eb.name}`, orient: 'port', stack: false, seats,
         minX: Math.min(...seats.map((s) => s.x)), maxX: Math.max(...seats.map((s) => s.x)), qr: seats.length, entered: 0, era: { at: at ? at.toISOString() : null } });
     }
   }

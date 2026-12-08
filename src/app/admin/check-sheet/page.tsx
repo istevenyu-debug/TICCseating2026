@@ -44,7 +44,7 @@ function runs(list: SheetSeat[]) {
   return out;
 }
 
-function Panel({ seats, cw, ch, lab, caption }: { seats: SheetSeat[]; cw: number; ch: number; lab: number; caption?: string }) {
+function Panel({ seats, cw, ch, lab, caption, boxMm }: { seats: SheetSeat[]; cw: number; ch: number; lab: number; caption?: string; boxMm?: number }) {
   const minX = Math.min(...seats.map((s) => s.x));
   const maxX = Math.max(...seats.map((s) => s.x));
   const ys = [...new Set(seats.map((s) => s.y))].sort((a, b) => a - b);
@@ -72,8 +72,10 @@ function Panel({ seats, cw, ch, lab, caption }: { seats: SheetSeat[]; cw: number
           )),
           ...row.map((s) => (
             <div key={s.id} className={`cs-seat cs-${s.kind}${s.entered ? ' cs-in' : ''}`} style={{ gridColumn: col(s.x), gridRow: gr + 1, fontSize: `${font}pt` }}>
-              <span className="cs-no">{s.seatNo}</span>
-              <span className="cs-box">{s.kind === 'qr' ? (s.entered ? '✓' : '☐') : s.kind === 'paper' ? '紙' : ''}</span>
+              <span className="cs-no" style={boxMm ? { fontSize: '1em', fontWeight: 700 } : undefined}>{s.seatNo}</span>
+              {boxMm && s.kind === 'qr' && !s.entered
+                ? <span className="cs-sq" style={{ width: `${boxMm}mm`, height: `${boxMm}mm` }} />
+                : <span className="cs-box">{s.kind === 'qr' ? (s.entered ? '✓' : '☐') : s.kind === 'paper' ? '紙' : ''}</span>}
             </div>
           )),
         ];
@@ -96,7 +98,7 @@ function SheetView({ s, ev, now }: { s: Sheet; ev: { name: string }; now: string
     cw = ch = Math.max(6, Math.min(18, W / totalCols, H / rows - lab));
   } else {
     // A4 直印：寬 194mm、可用高約 236mm（扣標題、舞台）；格子可以比高更寬
-    lab = 5.5;
+    lab = s.era ? 3.6 : 5.5; // 4F／5F：名字列縮小，格子留大一點好勾
     const H = 236;
     if (s.stack) {
       const maxCols = Math.max(...ps.map(colsOf));
@@ -122,7 +124,7 @@ function SheetView({ s, ev, now }: { s: Sheet; ev: { name: string }; now: string
             <div className="cs-legend">☐ 未入場（入場後打勾）　✓ 列印時已入場　紙＝持紙本票　灰色＝非本系統票（年代票、未售）　框＝同一位買方（三樓為同一群）</div></>}
       </div>
       <div className="cs-stage">舞台方向 ↑</div>
-      <div className={`cs-panels${s.stack ? ' cs-stack' : ''}`}>{ps.map((p, i) => <Panel key={i} seats={p} cw={cw} ch={ch} lab={lab} caption={s.stack ? BLOCK_NAME[p[0].block] : undefined} />)}</div>
+      <div className={`cs-panels${s.stack ? ' cs-stack' : ''}`}>{ps.map((p, i) => <Panel key={i} seats={p} cw={cw} ch={ch} lab={lab} caption={s.stack ? BLOCK_NAME[p[0].block] : undefined} boxMm={s.era ? Math.max(4, Math.min(cw, ch) * 0.6) : undefined} />)}</div>
     </section>
   );
 }
