@@ -64,6 +64,7 @@ export async function eraSheets(db: Db, eventId: number): Promise<Sheet[]> {
       const rn = num(r.rowNo), n = num(r.seatNo);
       if (Number.isFinite(rn) && Number.isFinite(n)) sold.set(`${rn}-${n}`, r);
     }
+    if (!sold.size) continue; // 還沒上傳這層的年代名單就不印
     const layout = UPPER[fl];
     for (const eb of ERA_BLOCKS) {
       const seats: SheetSeat[] = [];
