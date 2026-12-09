@@ -40,6 +40,8 @@ function beep(ok: boolean) {
 }
 
 /** 手機驗票頁：鏡頭連續掃描，結果以全螢幕綠／紅顯示 */
+type EmptyData = { at: string | null; floors: { floor: string; n: number; areas: { name: string; n: number; rows: { row: number; seats: string[] }[] }[] }[] };
+
 export default function ScanApp({ token }: { token: string }) {
   const url = `/api/scan/${encodeURIComponent(token)}`;
   const [info, setInfo] = useState<Info | null>(null);
@@ -63,6 +65,8 @@ export default function ScanApp({ token }: { token: string }) {
   const [helpText, setHelpText] = useState('');
   const [helpMsg, setHelpMsg] = useState('');
   const [sentDispute, setSentDispute] = useState('');
+  const [empty, setEmpty] = useState<EmptyData | null>(null);
+  const [emptyFl, setEmptyFl] = useState('');
   const seenNotice = useRef<Set<number> | null>(null);
   const post = (body: unknown) => call<unknown>(url, body);
 
@@ -288,6 +292,31 @@ export default function ScanApp({ token }: { token: string }) {
           <input value={serial} onChange={(e) => setSerial(e.target.value.toUpperCase())} placeholder="手動輸入序號，例 T1-00001-01" aria-label="手動輸入序號" autoCapitalize="characters" />
           <button className="scan-btn small" disabled={!serial.trim()}>入場</button>
         </form>
+        <div className="scan-row" style={{ alignItems: 'center' }}>
+          <button className="scan-btn small ghost" onClick={async () => {
+            if (empty) { setEmpty(null); return; }
+            const r = await call<EmptyData>(`${url}?empty=1`);
+            if (r.ok) { setEmpty(r.data); setEmptyFl(r.data.floors.some((f) => f.floor === info.floor) ? info.floor! : r.data.floors[0]?.floor ?? ''); }
+          }}>{empty ? '關閉空位' : '空位（臨時安置）'}</button>
+        </div>
+        {empty && (
+          <div className="scan-found">
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
+              {empty.floors.map((f) => <button key={f.floor} className={`scan-btn small${emptyFl === f.floor ? '' : ' ghost'}`} onClick={() => setEmptyFl(f.floor)}>{f.floor}　{f.n} 席</button>)}
+            </div>
+            {empty.floors.filter((f) => f.floor === emptyFl).map((f) => (
+              <div key={f.floor}>
+                {f.areas.length ? f.areas.map((a) => (
+                  <div key={a.name} style={{ marginBottom: 8 }}>
+                    <div style={{ fontWeight: 700 }}>{a.name}　{a.n} 席</div>
+                    {a.rows.map((r) => <div key={r.row} style={{ fontSize: 14 }}><b>{r.row} 排</b>：{r.seats.join('、')}</div>)}
+                  </div>
+                )) : <div className="scan-sub">沒有空位</div>}
+              </div>
+            ))}
+            <div className="scan-sub">依年代售出明細{empty.at ? `（${new Date(empty.at).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })} 上傳）` : ''}。年代現場還在賣票，安置前先看一眼位子上有沒有人。</div>
+          </div>
+        )}
         <div className="scan-row" style={{ alignItems: 'center' }}>
           <button className="scan-btn small ghost" onClick={() => { setHelpOpen(!helpOpen); setHelpMsg(''); }}>{helpOpen ? '關閉' : '求助負責人'}</button>
           {(info.helps ?? [])[0] && <span className="scan-sub">最近一次：{info.helps![0].label}・{info.helps![0].status === 'done' ? '已處理' : info.helps![0].status === 'doing' ? '處理中' : '已送出'}</span>}

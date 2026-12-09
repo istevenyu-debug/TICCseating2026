@@ -22,15 +22,17 @@ describe('驗票打勾圖：4F、5F 各分 5 張（12-08）', () => {
     const q = c.seats.filter((x) => x.kind === 'qr');
     expect(q.map((x) => `${x.rowNo}-${x.seatNo}`).sort()).toEqual(['30-1', '30-3']);
     expect(q.every((x) => x.key === 'eER0001' && x.name === '…0001')).toBe(true);
-    // 12-09：沒賣的也印格子＋座號（30 排 2 號；31、32 排這區沒票就照最近一排 1–3 號）
-    expect(c.seats.filter((x) => x.kind === 'none').map((x) => `${x.rowNo}-${x.seatNo}`).sort()).toEqual(['30-2', '31-1', '31-2', '31-3', '32-1', '32-2', '32-3']);
+    // 12-09：照 TICC 座位圖印全部座位（中區 4F 28–41 排 × 10 席）
+    expect(c.seats.length).toBe(140);
+    const all = (fl: string) => sheets.filter((x) => x.key.startsWith(fl)).reduce((a, x) => a + x.seats.length, 0);
+    expect([all('4f-'), all('5f-')]).toEqual([748, 686]);
     expect(c.qr).toBe(2);
     // 3 號在 1 號左邊
     expect(c.seats.find((x) => x.seatNo === '3')!.x).toBeLessThan(c.seats.find((x) => x.seatNo === '1')!.x);
     const f5 = sheets.filter((s) => s.key.startsWith('5f-'));
-    expect(f5.map((s) => s.key)).toEqual(['5f-C0']); // 退票的 4 號不印
-    expect(f5[0].seats.filter((x) => x.kind === 'qr').map((x) => x.seatNo)).toEqual(['2']);
-    expect(f5[0].seats.filter((x) => x.kind === 'none').map((x) => x.seatNo).sort()).toEqual(['1', '3', '4']);
+    const c5 = f5.find((s) => s.key === '5f-C0')!;
+    expect(c5.seats.filter((x) => x.kind === 'qr').map((x) => `${x.rowNo}-${x.seatNo}`)).toEqual(['45-2']); // 退票的 4 號不算賣出
+    expect(f5.find((s) => s.key === '5f-L2')!.seats.filter((x) => x.rowNo === 54).map((x) => +x.seatNo).sort((a, b) => a - b)).toEqual([31, 33, 35, 37, 39, 41, 43, 45, 47, 49, 51]);
     expect(f4[0].era).toBeTruthy();
   });
 });

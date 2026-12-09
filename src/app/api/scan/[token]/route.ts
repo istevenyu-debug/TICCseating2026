@@ -3,6 +3,7 @@ import { getDb } from '@/db/client';
 import { BookingError } from '@/lib/booking';
 import { handle, readJson } from '@/lib/api';
 import { gateByToken, gateInfo, resetPractice, scan, searchTickets } from '@/lib/ticket';
+import { emptySeats } from '@/lib/emptySeats';
 import { HELP_KINDS, type HelpKind, postHelp, readNotice } from '@/lib/crewComms';
 
 export const dynamic = 'force-dynamic';
@@ -11,7 +12,9 @@ export const dynamic = 'force-dynamic';
 export async function GET(req: Request, { params }: { params: { token: string } }) {
   return handle(async () => {
     const db = await getDb();
-    const q = new URL(req.url).searchParams.get('q');
+    const sp = new URL(req.url).searchParams;
+    if (sp.get('empty')) { await gateByToken(db, params.token); return emptySeats(db); } // 空位（臨時安置，12-09）
+    const q = sp.get('q');
     return q !== null ? { results: await searchTickets(db, params.token, q) } : gateInfo(db, params.token);
   });
 }
