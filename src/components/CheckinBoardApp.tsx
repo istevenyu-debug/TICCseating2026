@@ -23,6 +23,7 @@ export default function CheckinBoardApp({ token }: { token: string }) {
   const page: React.CSSProperties = { minHeight: '100dvh', background: '#f4f5f8', color: '#18213a', padding: '12px 12px 24px', fontFamily: 'system-ui, -apple-system, "Noto Sans TC", sans-serif', maxWidth: 560, margin: '0 auto' };
   if (!d) return <main style={page}><p>{err || '載入中…'}</p></main>;
   const pct = (a: number, b: number) => (b ? Math.min(100, Math.round((a / b) * 100)) : 0);
+  const pt = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : '—'); // 已驗 %（12-09）
   return (
     <main style={page}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 8 }}>
@@ -36,21 +37,31 @@ export default function CheckinBoardApp({ token }: { token: string }) {
             <div style={{ fontSize: 14, fontWeight: 600 }}>{b.name}</div>
             <div style={{ fontSize: 26, fontWeight: 700, lineHeight: 1.2, fontVariantNumeric: 'tabular-nums' }}>
               {b.done}<span style={{ fontSize: 16, color: '#667085', fontWeight: 500 }}> / {b.total}</span>
+              <span style={{ fontSize: 16, fontWeight: 700, color: b.total && b.done >= b.total ? '#12b76a' : '#2e6fd8', marginLeft: 6 }}>{pt(b.done, b.total)}</span>
             </div>
             <div style={{ height: 6, background: '#eaecf0', borderRadius: 3, marginTop: 4 }}>
               <div style={{ height: 6, width: `${pct(b.done, b.total)}%`, background: b.total && b.done >= b.total ? '#12b76a' : '#2e6fd8', borderRadius: 3 }} />
             </div>
             {b.lines.map((l) => (
               <div key={l.label} style={{ fontSize: 12, color: '#475467', marginTop: 3, display: 'flex', justifyContent: 'space-between', gap: 4 }}>
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{l.label}</span><span style={{ fontVariantNumeric: 'tabular-nums' }}>{l.done}/{l.total}</span>
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{l.label}</span><span style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{l.done}/{l.total}　{pt(l.done, l.total)}</span>
               </div>
             ))}
           </div>
         ))}
       </div>
-      <div style={{ background: '#18213a', color: '#fff', borderRadius: 12, padding: '12px 14px', marginTop: 10, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <b>總計</b>
-        <span style={{ fontSize: 26, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{d.done}<span style={{ fontSize: 16, opacity: 0.7, fontWeight: 500 }}> / {d.total}</span></span>
+      <div style={{ background: '#18213a', color: '#fff', borderRadius: 12, padding: '12px 14px', marginTop: 10 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <b>總計</b>
+          <span style={{ fontSize: 26, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{d.done}<span style={{ fontSize: 16, opacity: 0.7, fontWeight: 500 }}> / {d.total}</span></span>
+        </div>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginTop: 4 }}>
+          <span style={{ fontSize: 13, opacity: 0.8 }}>已驗</span>
+          <span style={{ fontSize: 40, fontWeight: 800, lineHeight: 1.1, color: d.total && d.done >= d.total ? '#6ce9a6' : '#84caff', fontVariantNumeric: 'tabular-nums' }}>{pt(d.done, d.total)}</span>
+        </div>
+        <div style={{ height: 8, background: 'rgba(255,255,255,.18)', borderRadius: 4, marginTop: 6 }}>
+          <div style={{ height: 8, width: `${pct(d.done, d.total)}%`, background: d.total && d.done >= d.total ? '#12b76a' : '#53b1fd', borderRadius: 4 }} />
+        </div>
       </div>
       {d.gates.length > 0 && (
         <div style={{ fontSize: 12, color: '#475467', marginTop: 10, lineHeight: 1.7 }}>
