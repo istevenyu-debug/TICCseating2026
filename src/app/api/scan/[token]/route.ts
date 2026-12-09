@@ -3,7 +3,7 @@ import { getDb } from '@/db/client';
 import { BookingError } from '@/lib/booking';
 import { handle, readJson } from '@/lib/api';
 import { gateByToken, gateInfo, resetPractice, scan, searchTickets } from '@/lib/ticket';
-import { emptySeats } from '@/lib/emptySeats';
+import { emptySeats, placeSeat } from '@/lib/emptySeats';
 import { HELP_KINDS, type HelpKind, postHelp, readNotice } from '@/lib/crewComms';
 
 export const dynamic = 'force-dynamic';
@@ -22,6 +22,7 @@ export async function GET(req: Request, { params }: { params: { token: string } 
 const body = z.object({ qr: z.string().max(200).optional(), serial: z.string().max(40).optional(), paper: z.number().int().min(-1).max(100000).optional(), resetPractice: z.literal(true).optional(),
   noQr: z.object({ name: z.string().max(40), phone: z.string().max(30), reason: z.string().max(60) }).optional(),
   noticeRead: z.number().int().positive().optional(),
+  place: z.object({ id: z.string().max(20), on: z.boolean() }).optional(),
   help: z.object({ kind: z.string().refine((k) => k in HELP_KINDS), text: z.string().max(200).optional(), ticket: z.record(z.string().max(80)).optional() }).optional(),
 });
 
@@ -31,6 +32,7 @@ export async function POST(req: Request, { params }: { params: { token: string }
     const p = body.safeParse(await readJson(req));
     if (!p.success) throw new BookingError('INVALID', '資料格式不正確');
     if (p.data.resetPractice) return resetPractice(await getDb(), params.token);
+    if (p.data.place) { const db = await getDb(); const g = await gateByToken(db, params.token); return placeSeat(db, g, p.data.place.id, p.data.place.on); }
     if (p.data.noticeRead || p.data.help) {
       const db = await getDb();
       const g = await gateByToken(db, params.token);

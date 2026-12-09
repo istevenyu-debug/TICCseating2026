@@ -40,7 +40,7 @@ function beep(ok: boolean) {
 }
 
 /** 手機驗票頁：鏡頭連續掃描，結果以全螢幕綠／紅顯示 */
-type EmptyData = { at: string | null; floors: { floor: string; n: number; areas: { name: string; n: number; rows: { row: number; seats: string[] }[] }[] }[] };
+type EmptyData = { at: string | null; placed: Record<string, { by: string; at: string }>; floors: { floor: string; n: number; areas: { name: string; n: number; rows: { row: number; seats: string[] }[] }[] }[] };
 
 export default function ScanApp({ token }: { token: string }) {
   const url = `/api/scan/${encodeURIComponent(token)}`;
@@ -67,6 +67,21 @@ export default function ScanApp({ token }: { token: string }) {
   const [sentDispute, setSentDispute] = useState('');
   const [empty, setEmpty] = useState<EmptyData | null>(null);
   const [emptyFl, setEmptyFl] = useState('');
+  const [placing, setPlacing] = useState('');
+  const loadEmpty = useCallback(async () => {
+    const r = await call<EmptyData>(`${url}?empty=1`);
+    if (r.ok) setEmpty(r.data);
+    return r;
+  }, [url]);
+  const place = async (id: string, on: boolean, by?: string) => {
+    if (!on && !window.confirm(`釋放 ${id.replace(/^(\dF)-(\d+)-(\d+)$/, '$1 $2 排 $3 號')}？${by ? `（${by} 安置的）` : ''}`)) return;
+    setPlacing(id);
+    const r = await call<{ already?: boolean; by?: string }>(url, { place: { id, on } });
+    setPlacing('');
+    if (r.ok && r.data.already) window.alert(`這一席剛剛已被「${r.data.by}」安置了，請換一席。`);
+    await loadEmpty();
+  };
+  useEffect(() => { if (!empty) return; const i = setInterval(loadEmpty, 10000); return () => clearInterval(i); }, [empty !== null, loadEmpty]); // eslint-disable-line react-hooks/exhaustive-deps
   const seenNotice = useRef<Set<number> | null>(null);
   const post = (body: unknown) => call<unknown>(url, body);
 
@@ -309,11 +324,26 @@ export default function ScanApp({ token }: { token: string }) {
                 {f.areas.length ? f.areas.map((a) => (
                   <div key={a.name} style={{ marginBottom: 8 }}>
                     <div style={{ fontWeight: 700 }}>{a.name}　{a.n} 席</div>
-                    {a.rows.map((r) => <div key={r.row} style={{ fontSize: 14 }}><b>{r.row} 排</b>：{r.seats.join('、')}</div>)}
+                    {a.rows.map((r) => (
+                      <div key={r.row} style={{ fontSize: 14, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 4, margin: '3px 0' }}>
+                        <b style={{ minWidth: 44 }}>{r.row} 排</b>
+                        {r.seats.map((n) => {
+                          const id = `${f.floor}-${r.row}-${n}`; const pl = empty.placed[id];
+                          return (
+                            <button key={n} type="button" disabled={placing === id}
+                              title={pl ? `${pl.by} ${new Date(pl.at).toLocaleTimeString('zh-TW', { timeZone: 'Asia/Taipei', hour: '2-digit', minute: '2-digit', hour12: false })} 安置` : '點一下＝安置'}
+                              onClick={() => place(id, !pl, pl?.by)}
+                              style={{ minWidth: 40, padding: '5px 6px', borderRadius: 6, fontSize: 14, fontWeight: 700, cursor: 'pointer',
+                                border: pl ? '2px solid #f79009' : '1px solid #475467', background: pl ? '#f79009' : '#1d2939', color: pl ? '#fff' : '#e4e7ec', textDecoration: pl ? 'line-through' : 'none' }}>{n}</button>
+                          );
+                        })}
+                      </div>
+                    ))}
                   </div>
                 )) : <div className="scan-sub">沒有空位</div>}
               </div>
             ))}
+            <div className="scan-sub">點座號＝<b>安置</b>（變橘色，所有驗票人同步看到）；再點一次＝<b>釋放</b>。{Object.keys(empty.placed).length ? `目前已安置 ${Object.keys(empty.placed).length} 席。` : ''}</div>
             <div className="scan-sub">依年代售出明細{empty.at ? `（${new Date(empty.at).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })} 上傳）` : ''}。年代現場還在賣票，安置前先看一眼位子上有沒有人。</div>
           </div>
         )}

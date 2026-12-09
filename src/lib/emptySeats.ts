@@ -5,7 +5,7 @@
  * - 4F、5F：同驗票打勾圖的△（照 TICC 座位示意圖，年代售出明細沒有的座位）。
  * 年代現場還在賣：以「年代名單上傳時間」為準，安置前請先看一眼座位上有沒有人。
  */
-import { and, eq } from 'drizzle-orm';
+import { and, eq, like } from 'drizzle-orm';
 import type { Db } from '@/db/client';
 import * as t from '@/db/schema';
 import { eraSheets } from './checkSheet';
@@ -14,6 +14,33 @@ import { isGearUsage } from './gear';
 import { BLOCK_NAME, type Block } from './layout';
 
 type Area = { name: string; rows: { row: number; seats: string[] }[]; n: number };
+
+/**
+ * 臨時安置（12-09）：驗票人在空位清單點一席＝已安置（所有驗票頁同步），再點＝釋放。
+ * 每席一個 app_setting：place.<樓層>-<排>-<號> = { by: 門名, at }。只是標記，不動座位、訂單。
+ */
+const PK = 'place.';
+export async function placeSeat(db: Db, gate: { name: string }, id: string, on: boolean) {
+  if (!/^[345]F-\d{1,2}-\d{1,3}$/.test(id)) throw new Error('座位格式不正確');
+  const key = `${PK}${id}`;
+  if (on) {
+    const [cur] = await db.select().from(t.appSetting).where(eq(t.appSetting.key, key));
+    if (cur) { const c = JSON.parse(cur.value) as { by: string }; return { id, on: true, by: c.by, already: true }; }
+    const value = JSON.stringify({ by: gate.name, at: new Date().toISOString() });
+    await db.insert(t.appSetting).values({ key, value }).onConflictDoNothing();
+    await db.insert(t.auditLog).values({ actor: `驗票:${gate.name}`, action: 'place_on', target: id, detail: value });
+    return { id, on: true, by: gate.name, already: false };
+  }
+  await db.delete(t.appSetting).where(eq(t.appSetting.key, key));
+  await db.insert(t.auditLog).values({ actor: `驗票:${gate.name}`, action: 'place_off', target: id, detail: '' });
+  return { id, on: false };
+}
+async function placed(db: Db) {
+  const rows = await db.select().from(t.appSetting).where(like(t.appSetting.key, `${PK}%`));
+  const m: Record<string, { by: string; at: string }> = {};
+  for (const r of rows) { try { m[r.key.slice(PK.length)] = JSON.parse(r.value); } catch { /* 略過 */ } }
+  return m;
+}
 const group = (name: string, xs: { row: number; seat: number; x: number }[]): Area => {
   const rows = [...new Set(xs.map((s) => s.row))].sort((a, b) => a - b)
     .map((row) => ({ row, seats: xs.filter((s) => s.row === row).sort((a, b) => a.x - b.x).map((s) => String(s.seat)) }));
@@ -49,5 +76,5 @@ export async function emptySeats(db: Db) {
       .filter((a) => a.n);
     floors.push({ floor: fl, areas });
   }
-  return { at: at ? at.toISOString() : null, floors: floors.map((f) => ({ ...f, n: f.areas.reduce((a, x) => a + x.n, 0) })) };
+  return { at: at ? at.toISOString() : null, placed: await placed(db), floors: floors.map((f) => ({ ...f, n: f.areas.reduce((a, x) => a + x.n, 0) })) };
 }
