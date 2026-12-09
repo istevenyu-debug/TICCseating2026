@@ -31,7 +31,7 @@ type Notice = { id: number; orderId: number | null; channel: string; template: s
 type Pre = { id: number; no: string; items: { kind: string; id: number; name: string; price: number; qty: number }[]; amount: number; name: string; phone: string; email: string;
   paidAmount: number; last5: string; status: string; note: string; createdAt: string; confirmedAt: string | null; confirmedBy: string | null; isNew: boolean; linkCode: string | null; invoice: string; source: string; answers: { q: string; a: string }[]; invType: string; invTitle: string; invCode: string; seq: number | null; lineName: string; waitlist: boolean; paidOkAt: string | null; paidOkBy: string | null; lineOk: string[]; released: string[]; needGroups: Record<string, string[]>; progress: { left: number; held: number; pending: number; paid: number } | null; invoiceState: { status: string; invoiceNo: string; checks: number } | null };
 type Gate = { id: number; name: string; token: string; active: boolean; count: number };
-type Checkins = { total: number; entered: number; era: number; recent: { id: number; serial: string; at: string; manual: boolean; gate: string; seatId: string; holder: string | null }[] };
+type Checkins = { total: number; entered: number; era: number; eraPaperIn?: number; eraSeatIn?: number; eraPaperSold?: number; eraListed?: number; recent: { id: number; serial: string; at: string; manual: boolean; gate: string; seatId: string; holder: string | null }[] };
 type EinvPublic = { enabled: boolean; mode: 'mock' | 'test' | 'prod'; timing: 'auto' | 'review'; merchantId: string; keySet: boolean; ivSet: boolean; taxType: string; itemName: string; log: { at: string; actor: string; detail: string }[] };
 type Inv = { id: number; orderNo: string; status: string; env: string; invoiceNo: string; invoiceDate: string; randomNumber: string; amount: number; buyer: string; checks: string[]; error: string | null;
   issuedBy: string | null; voidReason: string | null; lines: { name: string; qty: number; unit: string; price: number; amount: number }[]; name: string; phone: string; email: string; paidAmount: number | null; invType: string; invCode: string; invTitle: string; preorderId: number | null; confirmedAt: string | null };
@@ -2538,6 +2538,7 @@ function Gates() {
         <div className="stat"><b>{c.total - c.entered}</b><span>未入場</span></div>
         <div className="stat"><b>{pct}%</b><span>入場率</span></div>
         <div className="stat"><b>{c.era}</b><span>年代票已入場</span></div>
+        <div className="stat"><b>{c.eraPaperIn ?? 0}{c.eraListed ? ` / ${c.eraPaperSold ?? 0}` : ''}</b><span>年代紙本已入場{c.eraListed ? '／售出' : ''}{c.eraSeatIn ? `（打座號 ${c.eraSeatIn}）` : ''}</span></div>
       </div>
       {st.board && <BoardAdmin b={st.board} eventName={st.event.name} act={act} busy={busy} sure={sure} confirm2={confirm2} setMsg={setMsg} />}
       <CrewAdmin />

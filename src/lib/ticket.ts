@@ -14,7 +14,7 @@ import { qrSecret, readQr } from './qr';
 import { findGiftTicket, giftCheckRows, giftPaperSerial, isGiftPaperSerial, isGiftSerial } from './joinGift';
 import { deskFloorOk, floorOf, gateComms } from './crewComms';
 import { PRACTICE_ITEMS, PRACTICE_NAME, PRACTICE_SEAT, type PracticeId, isPracticeQr, isPracticeSerial, liveAt, practiceHere, practiceIdOf, resetPracticeGate } from './practice';
-import { ERA_SEAT, eraQrNote, eraSerial, parseEraQr } from './eraQr';
+import { ERA_SEAT, eraFloorOf, eraQrNote, eraSerial, parseEraQr } from './eraQr';
 import { isSafeMode } from './safeMode';
 export { qrSecret, qrValue, readQr } from './qr';
 
@@ -125,7 +125,7 @@ const pad3 = (n: number) => String(n).padStart(3, '0');
 const isDesk = (g: { name: string; desk: boolean }) => g.desk && deskFloorOk(g.name);
 export type NoQr = { name: string; phone: string; reason: string };
 
-export async function scan(db: Db, token: string, input: { qr?: string; serial?: string; paper?: number; noQr?: NoQr }, now = new Date()): Promise<ScanResult & Counts> {
+export async function scan(db: Db, token: string, input: { qr?: string; serial?: string; paper?: number; noQr?: NoQr; eraSeat?: string }, now = new Date()): Promise<ScanResult & Counts> {
   const g = await gateByToken(db, token);
   await touchGate(db, g.id, now);
   const practice = now < (await liveAt(db));
@@ -216,6 +216,24 @@ export async function scan(db: Db, token: string, input: { qr?: string; serial?:
     return done({ result: 'invalid', reason: '這是驗票報到的 QR，不是門票。請新人用手機的「相機 App」掃，不是用驗票頁掃。' });
   }
   let serial: string;
+  // 12-09 演出當天：年代紙本票 QR 掃不出來 → 打票上的「排-號」，照年代售出名單核對後計數（同一席只算一次）
+  if (input.eraSeat !== undefined) {
+    kind = '年代紙本（打座號）';
+    const m = input.eraSeat.trim().replace(/[－—]/g, '-').match(/^(?:[2-5]\s*(?:樓|F)\s*-?\s*)?(\d{1,2})\s*(?:-|排|\s)\s*(\d{1,3})\s*號?$/i);
+    if (!m) return done({ result: 'invalid', reason: '請照票上打「排-號」，例：35-12' });
+    const row = +m[1], seat = +m[2];
+    const num = (v: string) => { const x = v.match(/\d+/); return x ? +x[0] : NaN; };
+    const sold = (await db.select({ floor: t.joinEraTicket.floor, rowNo: t.joinEraTicket.rowNo, seatNo: t.joinEraTicket.seatNo }).from(t.joinEraTicket)
+      .where(and(eq(t.joinEraTicket.eventId, g.eventId), eq(t.joinEraTicket.status, 'sold')))).find((x) => num(x.rowNo) === row && num(x.seatNo) === seat);
+    label = `年代紙本 ${row} 排 ${seat} 號`;
+    if (!sold) return done({ result: 'invalid', reason: `年代名單查無 ${row} 排 ${seat} 號（確認排號；票確定是本場就先安置，回報樓層協調）` });
+    const fl = eraFloorOf(sold.floor);
+    const eLabel = `年代紙本票 ${fl ? `${fl} ` : ''}${row} 排 ${seat} 號`;
+    serial = eraSerial(`SEAT-${row}-${seat}`);
+    const r = await record(serial, 0, ERA_SEAT);
+    if (!r.fresh) return done({ result: 'used', serial, label: eLabel, holderName: '', at: r.at, gate: r.gate, isEra: true });
+    return done({ result: 'ok', serial, label: eLabel, code: '', zoneName: '', side: '', holderName: '', holderId4: '', orderNo: '', manual: true, isEra: true, eraPaper: true });
+  }
   // 年代票（電子、紙本）：掃到就計數（同一張只算一次），不分樓層（11-25 使用者）
   const era = input.qr ? parseEraQr(input.qr) : null;
   if (era?.kind === 'pending') { kind = '年代轉贈待接收'; return done({ result: 'invalid', reason: '年代票：轉贈尚未接收。請收票的人先在年代 App 按「接收票券」，再出示 QR。' }); }
@@ -408,13 +426,19 @@ export async function checkinSummary(db: Db, now = new Date()) {
     .from(t.checkin).leftJoin(t.gate, eq(t.gate.id, t.checkin.gateId))
     .leftJoin(t.orderSeat, and(eq(t.orderSeat.orderId, t.checkin.orderId), eq(t.orderSeat.seatId, t.checkin.seatId)))
     .where(eq(t.checkin.eventId, ev.id)).orderBy(desc(t.checkin.id)).limit(50);
-  const [{ entered, era }] = await db.select({
+  const [{ entered, era, eraPaperIn, eraSeatIn }] = await db.select({
     entered: sql<number>`(count(*) filter (where ${t.checkin.serial} not like 'ERA:%'))::int`,
     era: sql<number>`(count(*) filter (where ${t.checkin.serial} like 'ERA:%'))::int`,
+    // 年代紙本：掃到的（QR 沒有「-」）＋打座號的
+    eraPaperIn: sql<number>`(count(*) filter (where ${t.checkin.serial} like 'ERA:%' and (${t.checkin.serial} like 'ERA:SEAT-%' or (${t.checkin.raw} <> '' and ${t.checkin.raw} not like '%-%'))))::int`,
+    eraSeatIn: sql<number>`(count(*) filter (where ${t.checkin.serial} like 'ERA:SEAT-%'))::int`,
   }).from(t.checkin).where(eq(t.checkin.eventId, ev.id));
-  return { total, entered, era, recent: recent.map((r) => ({ ...r, holder: r.holder ?? giftRows.find((x) => x.serial === r.serial)?.holderName
+  // 年代紙本賣了幾張：新版年代名單（行前通知用的，有取票方式）
+  const eb = await db.select({ pickup: t.eraBuyer.pickup }).from(t.eraBuyer).where(eq(t.eraBuyer.eventId, ev.id));
+  const eraPaperSold = eb.filter((x) => /郵寄|現場|紙本|取票|超商|門市|劇場/.test(x.pickup) && !/電子/.test(x.pickup)).length;
+  return { total, entered, era, eraPaperIn, eraSeatIn, eraPaperSold, eraListed: eb.length, recent: recent.map((r) => ({ ...r, holder: r.holder ?? giftRows.find((x) => x.serial === r.serial)?.holderName
       ?? (isGiftPaperSerial(r.serial) ? `紙本贈席 ${giftRows.find((x) => giftPaperSerial(x.no) === r.serial)?.group ?? ''}` : null)
-      ?? (r.serial.startsWith('ERA:') ? '年代票' : null), at: r.at.toISOString(), gate: r.gate ?? '後台' })) };
+      ?? (r.serial.startsWith('ERA:SEAT-') ? `年代紙本（打座號 ${r.serial.slice(9)}）` : r.serial.startsWith('ERA:') ? '年代票' : null), at: r.at.toISOString(), gate: r.gate ?? '後台' })) };
 }
 
 /** 撤銷入場（誤掃）：這張票可以再掃一次 */

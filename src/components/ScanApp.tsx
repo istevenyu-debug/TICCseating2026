@@ -52,6 +52,7 @@ export default function ScanApp({ token }: { token: string }) {
   const [serial, setSerial] = useState('');
   const [q, setQ] = useState('');
   const [found, setFound] = useState<Found[] | null>(null);
+  const [eraSeat, setEraSeat] = useState('');
   const [nq, setNq] = useState<{ serial: string; name: string; phone: string; ok: boolean } | null>(null);
   const video = useRef<HTMLVideoElement>(null);
   const canvas = useRef<HTMLCanvasElement | null>(null);
@@ -101,7 +102,7 @@ export default function ScanApp({ token }: { token: string }) {
   };
   useEffect(() => { load(); const i = setInterval(load, 20_000); return () => clearInterval(i); }, [load]);
 
-  const submit = useCallback(async (body: { qr?: string; serial?: string; paper?: number; noQr?: { name: string; phone: string; reason: string } }) => {
+  const submit = useCallback(async (body: { qr?: string; serial?: string; paper?: number; eraSeat?: string; noQr?: { name: string; phone: string; reason: string } }) => {
     if (busy.current) return;
     const bad = (reason: string) => { setRes({ result: 'invalid', reason, total: info?.total ?? 0, entered: info?.entered ?? 0, here: info?.here ?? 0, era: info?.era ?? 0, practice: info?.practice }); beep(false); hold.current = Date.now() + 3500; };
     busy.current = true;
@@ -303,6 +304,10 @@ export default function ScanApp({ token }: { token: string }) {
           </div>
         )}
         <p className="scan-sub" style={{ margin: '4px 0' }}>{info.desk ? '你是處理台：沒帶 QR 的我們的票，搜購票人（群主）姓名或手機，先打電話確認。' : '沒帶 QR 的我們的票：請交給 2 樓、3 樓處理台。年代票請打開年代售票 App。'}</p>
+        <form onSubmit={(e) => { e.preventDefault(); if (eraSeat.trim()) { submit({ eraSeat: eraSeat.trim() }); setEraSeat(''); } }} className="scan-row" style={{ marginTop: 6 }}>
+          <input value={eraSeat} onChange={(e) => setEraSeat(e.target.value)} placeholder="年代紙本掃不出來：打排-號（例 35-12）" aria-label="年代紙本排號" />
+          <button className="scan-btn small">年代紙本入場</button>
+        </form>
         <form onSubmit={(e) => { e.preventDefault(); if (serial.trim()) { submit({ serial: serial.trim() }); setSerial(''); } }} className="scan-row">
           <input value={serial} onChange={(e) => setSerial(e.target.value.toUpperCase())} placeholder="手動輸入序號，例 T1-00001-01" aria-label="手動輸入序號" autoCapitalize="characters" />
           <button className="scan-btn small" disabled={!serial.trim()}>入場</button>
