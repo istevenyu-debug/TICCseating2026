@@ -83,7 +83,11 @@ const deps = (dir) => { try { const p = JSON.parse(readFileSync(path.join(dir, '
  * 執行一次更新。stopWeb／startWeb 由主程式提供（startWeb 需在網站可回應後才 resolve，失敗則 reject）。
  * setStatus(step, extra) 會寫進 status.json 讓後台顯示。
  */
-export async function runUpdate({ root, stopWeb, startWeb, setStatus, zipUrl = `https://codeload.github.com/${REPO}/zip/refs/heads/${BRANCH}` }) {
+/** 下載網址：有金鑰（私人 repo）走 GitHub API，沒有就照舊用公開網址 */
+export const zipUrlFor = (token) => (token ? `https://api.github.com/repos/${REPO}/zipball/${BRANCH}` : `https://codeload.github.com/${REPO}/zip/refs/heads/${BRANCH}`);
+
+export async function runUpdate({ root, stopWeb, startWeb, setStatus, token = '', zipUrl = zipUrlFor(token.trim()), fetchImpl = fetch }) {
+  token = token.trim();
   const P = updatePaths(root);
   const x = path.join(P.dir, 'x'); const stage = path.join(P.dir, 'stage'); const prev = path.join(P.dir, 'prev'); const zip = path.join(P.dir, 'new.zip');
   const from = versionOf(root);
@@ -93,8 +97,15 @@ export async function runUpdate({ root, stopWeb, startWeb, setStatus, zipUrl = `
 
   // 1. 下載
   setStatus('download', { from });
-  const res = await fetch(zipUrl);
-  if (!res.ok) throw new Error(`下載新版失敗（${res.status}），請確認網路`);
+  const res = await fetchImpl(zipUrl, token ? { headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'TICCseating-updater', 'X-GitHub-Api-Version': '2022-11-28' } } : undefined);
+  if (!res.ok) {
+    if (res.status === 401 || res.status === 403 || res.status === 404) {
+      throw new Error(token
+        ? `下載新版失敗（${res.status}）：GitHub 金鑰無效、過期或沒有這個 repo 的權限，請檢查 .env.local 的 GITHUB_TOKEN`
+        : `下載新版失敗（${res.status}）：repo 可能已改成私人，請在 .env.local 加 GITHUB_TOKEN（唯讀金鑰）後重新啟動`);
+    }
+    throw new Error(`下載新版失敗（${res.status}），請確認網路`);
+  }
   writeFileSync(zip, Buffer.from(await res.arrayBuffer()));
   unzip(zip, x, P.log);
   const src = findRoot(x);

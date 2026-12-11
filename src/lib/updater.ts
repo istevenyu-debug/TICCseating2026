@@ -14,11 +14,18 @@ const REPO = 'istevenyu-debug/TICCseating2026';
 const dir = () => path.join(process.cwd(), '.update');
 const readJson = <T>(f: string): T | null => { try { return JSON.parse(readFileSync(path.join(dir(), f), 'utf8')) as T; } catch { return null; } };
 
+/** 私人 repo 用：帶金鑰呼叫 GitHub API */
+export const githubHeaders = (token: string, accept: string) => ({ Authorization: `Bearer ${token}`, Accept: accept, 'User-Agent': 'TICCseating-updater', 'X-GitHub-Api-Version': '2022-11-28' });
+
 let latestCache: { at: number; v: string } | null = null;
 export async function latestVersion(now = Date.now()) {
   if (latestCache && now - latestCache.at < 60_000) return latestCache.v;
   try {
-    const r = await fetch(`https://raw.githubusercontent.com/${REPO}/main/src/lib/version.ts?t=${Math.floor(now / 60_000)}`, { cache: 'no-store', signal: AbortSignal.timeout(8000) });
+    // repo 改成私人後要用 .env.local 的 GITHUB_TOKEN（唯讀金鑰）；沒有金鑰就照舊用公開網址
+    const token = (process.env.GITHUB_TOKEN ?? '').trim();
+    const r = token
+      ? await fetch(`https://api.github.com/repos/${REPO}/contents/src/lib/version.ts?ref=main&t=${Math.floor(now / 60_000)}`, { cache: 'no-store', signal: AbortSignal.timeout(8000), headers: githubHeaders(token, 'application/vnd.github.raw') })
+      : await fetch(`https://raw.githubusercontent.com/${REPO}/main/src/lib/version.ts?t=${Math.floor(now / 60_000)}`, { cache: 'no-store', signal: AbortSignal.timeout(8000) });
     const v = r.ok ? ((await r.text()).match(/APP_VERSION = '([^']+)'/) ?? [])[1] ?? '' : '';
     latestCache = { at: now, v };
     return v;

@@ -174,7 +174,7 @@ setInterval(async () => {
   updating = true;
   say('收到後台的更新要求，開始更新（舊版照常營業，建置完成才切換）');
   try {
-    const r = await runUpdate({ root, stopWeb, startWeb, setStatus, ...(process.env.UPDATE_ZIP_URL ? { zipUrl: process.env.UPDATE_ZIP_URL } : {}) });
+    const r = await runUpdate({ root, stopWeb, startWeb, setStatus, token: env.GITHUB_TOKEN ?? process.env.GITHUB_TOKEN ?? '', ...(process.env.UPDATE_ZIP_URL ? { zipUrl: process.env.UPDATE_ZIP_URL } : {}) });
     setStatus(r.same ? 'same' : 'done', { from: r.from, to: r.to });
     say(r.same ? '已經是最新版，不用更新' : `更新完成：${r.to}`);
   } catch (e) {
