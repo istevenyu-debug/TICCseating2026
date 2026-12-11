@@ -170,7 +170,8 @@ export function dispatchQueued(db: Db, senders: Senders = realSenders, now = () 
         if (!(await getNotifyConfig(db)).sms) await db.delete(t.notification).where(and(eq(t.notification.status, 'queued'), eq(t.notification.channel, 'sms')));
         // 排程的（招待演出前寄出）時間到了才寄
         // 年代行前通知用第二信箱寄；今天到上限（或還沒設定第二信箱）就先略過，不擋其他信
-        const eraHold = !(await (await import('./eraNotice')).getMail2(db)) || (await (await import('./eraNotice')).eraNoticeCapped(db, now()));
+        const eraHold = !(await (await import('./eraNotice')).getMail2(db)) || (await (await import('./eraNotice')).eraNoticeCapped(db, now()))
+          || (await (await import('./autoStop')).isAutoStopped(db)); // 活動結束：排隊中的年代行前通知不再寄
         const rows = await db.select().from(t.notification)
           .where(and(eq(t.notification.status, 'queued'), or(isNull(t.notification.sendAfter), lte(t.notification.sendAfter, now())),
             ...(eraHold ? [ne(t.notification.template, 'era_notice')] : [])))
@@ -495,7 +496,9 @@ export async function listNotifications(db: Db, limit = 100) {
 export function startDispatcher(db: Db) {
   const g = globalThis as unknown as { __ticcDispatch?: NodeJS.Timeout };
   if (g.__ticcDispatch) return;
-  g.__ticcDispatch = setInterval(() => {
+  g.__ticcDispatch = setInterval(async () => {
+    // 12-11：活動結束、停止自動作業
+    if (await import('./autoStop').then((m) => m.isAutoStopped(db)).catch(() => false)) return;
     // 演出前提醒信：排定且到時間就一次產生（12-02）
     import('./reminder').then(async (m) => m.tickReminder(db, await (await import('./push')).siteOrigin(db))).catch(() => undefined)
       .finally(() => { dispatchQueued(db).catch(() => undefined); });

@@ -1178,6 +1178,7 @@ function Notify() {
   };
   return (
     <div className="pstack">
+      <AutoStopCard />
       <ShowReminder />
       <div className="card">
         <h2>通知寄送狀態</h2>
@@ -3768,6 +3769,38 @@ function CashSale() {
 
 /* ---------- 演出前提醒信（12-02）：一早寄給所有有 Email 的人，不附 QR ---------- */
 type RemView = { at: string; text: string; scheduled: boolean; firedAt?: string; count?: number; orders: number; heads: number; noEmail: number; lost: number; skipHonor?: number; sample?: { name: string; html: string }; result: { sent: number; queued: number; failed: number } | null };
+/** 12-11：活動結束，停止自動作業（電子發票除外） */
+type AutoStopV = { on: boolean; at: string | null; by: string; queued: number };
+function AutoStopCard() {
+  const { st, setMsg } = useAdmin();
+  const [v, setV] = useState<AutoStopV | null>(null);
+  const [busy, setBusy] = useState(false);
+  const post = (body: Record<string, unknown>) => fetch('/api/admin/action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    .then((x) => x.json()).catch(() => ({ ok: false, message: '網路連線異常' }));
+  useEffect(() => { if (st.user.role === 'admin') post({ action: 'autoStop.get' }).then((r) => r.ok && setV(r.data)); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (st.user.role !== 'admin' || !v) return null;
+  const set = async (on: boolean) => {
+    if (on && !window.confirm('確定停止所有自動作業？\n（每日備份信、背景補寄通知、年代行前通知排隊、揪團排隊推進）\n電子發票照常。之後可以再按「恢復」。')) return;
+    setBusy(true);
+    const r = await post({ action: 'autoStop.set', on });
+    setBusy(false);
+    if (r.ok) { setV(r.data); setMsg({ kind: 'ok', text: on ? '已停止自動作業' : '已恢復自動作業' }); } else setMsg({ kind: 'err', text: r.message });
+  };
+  const tw = (iso: string) => new Date(iso).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+  return (
+    <div className="card" style={v.on ? { borderColor: '#b42318' } : undefined}>
+      <h2>活動結束：停止自動作業</h2>
+      <p className="small muted" style={{ marginTop: 0 }}>停止：每日備份信、背景自動寄送通知（含排隊中的年代行前通知、演出前提醒信）、揪團排隊推進。<b>電子發票照常</b>（綠界刷卡查詢、發票補開）。後台手動按的寄送（例：重寄 QR）仍會寄出。</p>
+      <p className="small" style={{ margin: '0 0 8px' }}>
+        {v.on ? <b style={{ color: '#b42318' }}>已停止（{v.at ? tw(v.at) : ''} {v.by}）</b> : <b style={{ color: 'var(--ok)' }}>自動作業進行中</b>}
+        {v.queued ? `・排隊中未寄 ${v.queued} 封${v.on ? '（不會自動寄出）' : ''}` : ''}
+      </p>
+      {v.on ? <button className="btn" disabled={busy} onClick={() => set(false)}>恢復自動作業</button>
+        : <button className="btn danger" disabled={busy} onClick={() => set(true)}>停止所有自動作業</button>}
+    </div>
+  );
+}
+
 function ShowReminder() {
   const { st, setMsg } = useAdmin();
   const [v, setV] = useState<RemView | null>(null);

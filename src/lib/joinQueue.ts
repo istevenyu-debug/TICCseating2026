@@ -1118,6 +1118,7 @@ export function startJoinTicker(db: Db) {
   if (g.__ticcJoin) return;
   g.__ticcJoin = setInterval(async () => {
     try {
+      if (await (await import('./autoStop')).isAutoStopped(db)) return; // 12-11 活動結束
       const { siteOrigin } = await import('./push');
       if (await tickQueue(db, await siteOrigin(db))) (await import('./notify')).dispatchQueued(db).catch(() => undefined);
     } catch { /* 下一輪再試 */ }

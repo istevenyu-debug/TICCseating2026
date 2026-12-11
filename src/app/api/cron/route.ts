@@ -12,6 +12,8 @@ export async function GET(req: Request) {
   const key = new URL(req.url).searchParams.get('key') ?? '';
   if (!process.env.CRON_KEY || key !== process.env.CRON_KEY) return new Response('forbidden', { status: 403 });
   const db = await getDb();
+  // 12-11：活動結束、停止自動作業（電子發票不走這裡）
+  if (await (await import('@/lib/autoStop')).isAutoStopped(db)) return Response.json({ ok: true, stopped: true });
   await dispatchQueued(db);
   let mailed = 'skip';
   try { await mailDaily(db, new Date()); mailed = 'ok'; } catch (e) { mailed = String((e as Error).message ?? e).slice(0, 120); }

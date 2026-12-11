@@ -37,6 +37,7 @@ import { previewImport, runImport, sendImportMails, stickerRows } from '@/lib/vi
 import { cancelCharity, createCharity } from '@/lib/charity';
 import { cashRegroupDeleted, cashSetCat, cashCancel, cashResend, cashSale, cashSeatMap, listCash } from '@/lib/cash';
 import { reminderView, saveReminder, testReminder } from '@/lib/reminder';
+import { getAutoStop, queuedCount, setAutoStop } from '@/lib/autoStop';
 import { setVipCard, vipCardAction } from '@/lib/vipCard';
 import { invoiceLookup, invoicePrintUrl, backfillInvoices, createForPreorder, editInvoiceBuyer, issueBatch, recheckInvoice, saveEinvConfig, voidInvoice } from '@/lib/einvoice';
 
@@ -107,6 +108,8 @@ const action = z.discriminatedUnion('action', [
   z.object({ action: z.literal('charity.create'), org: z.string().max(60), name: z.string().max(60), email: z.string().trim().max(120), n: z.number().int(), cat: z.string().max(10).optional(), deadline: z.string().max(40) }),
   z.object({ action: z.literal('charity.cancel'), code: z.string().max(20) }),
   z.object({ action: z.literal('reminder.get') }),
+  z.object({ action: z.literal('autoStop.get') }),
+  z.object({ action: z.literal('autoStop.set'), on: z.boolean() }),
   z.object({ action: z.literal('reminder.save'), at: z.string().max(40).optional(), text: z.string().max(2000).optional(), scheduled: z.boolean().optional() }),
   z.object({ action: z.literal('reminder.test'), to: z.string().max(120) }),
   z.object({ action: z.literal('cash.map') }),
@@ -354,6 +357,8 @@ export async function POST(req: Request) {
       }
       case 'order.confirm': { const r = await A.confirmPayment(db, who, a.id, {}, new Date(), originOf(req)); return { ...r, delivery: await deliver(db, { orderId: a.id }) }; }
       case 'reminder.get': mustBeAdmin(); return reminderView(db);
+      case 'autoStop.get': mustBeAdmin(); return { ...(await getAutoStop(db)), queued: await queuedCount(db) };
+      case 'autoStop.set': mustBeAdmin(); return setAutoStop(db, who, a.on);
       case 'reminder.save': mustBeAdmin(); await saveReminder(db, who, a); return reminderView(db);
       case 'reminder.test': { mustBeAdmin(); const r = await testReminder(db, who, a.to, joinBase(req)); await dispatchQueued(db); await dispatchQueued(db); return r; }
       case 'cash.map': mustBeAdmin(); return cashSeatMap(db);

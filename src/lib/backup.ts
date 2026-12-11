@@ -129,6 +129,7 @@ export function startBackups(db: Db) {
   if (g.__ticcBackup || process.env.VITEST || process.env.DATABASE_URL) return;
   const tick = async () => {
     try {
+      if (await (await import('./autoStop')).isAutoStopped(db)) return; // 12-11 活動結束
       const now = new Date();
       await backupNow(db, now);
       await mailDaily(db, now).catch((e) => console.error('每日備份信寄送失敗', e));
