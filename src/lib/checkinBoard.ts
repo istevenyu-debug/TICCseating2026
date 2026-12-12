@@ -86,6 +86,7 @@ async function sources(db: Db) {
   const src = new Map<string, Src>();
   const add = (key: string, label: string, total: number) => { const s = src.get(key) ?? { key, label, total: 0, done: 0 }; s.total += total; src.set(key, s); };
   const seatKey = new Map<string, string>(); // orderId|seatId → 來源
+  const seatFloor = new Map<string, string>(); // orderId|seatId → 樓層（入場統計用）
   for (const s of seats) {
     let key: string, label: string;
     if (s.type === 'vip') { key = 'viprow'; label = 'VIP 排'; }
@@ -99,6 +100,7 @@ async function sources(db: Db) {
     }
     add(key, label, 1);
     seatKey.set(`${s.orderId}|${s.seatId}`, key);
+    seatFloor.set(`${s.orderId}|${s.seatId}`, s.floor);
   }
   const allGifts = await giftCheckRows(db, ev.id);
   const gifts = allGifts.filter((x) => x.serial);
@@ -128,7 +130,33 @@ async function sources(db: Db) {
     if (!key) { key = 'other'; if (!src.has(key)) add(key, '其他（已取消或已改的票）', 0); }
     src.get(key)!.done++;
   }
-  return { ev, src: [...src.values()], ck, eraAt };
+  return { ev, src: [...src.values()], ck, eraAt, seatKey, seatFloor };
+}
+
+/**
+ * 12-12：入場統計（活動後看）：每種票、每個樓層「應入場／已入場」。
+ * 我們的票照座位所在樓層；三樓揪團贈席算 3F；年代票的 QR 沒有座位，只有一行總數。
+ */
+export async function entryReport(db: Db) {
+  const { src, ck, seatKey, seatFloor } = await sources(db);
+  const rows = new Map<string, { label: string; floor: string; total: number; done: number }>();
+  const put = (label: string, floor: string, total: number, done: number) => {
+    const k = `${label}|${floor}`; const r = rows.get(k) ?? { label, floor, total: 0, done: 0 };
+    r.total += total; r.done += done; rows.set(k, r);
+  };
+  const labelOf = new Map(src.map((x) => [x.key, x.label]));
+  for (const [k, key] of seatKey) put(labelOf.get(key) ?? key, seatFloor.get(k) ?? '', 1, 0);
+  for (const c of ck) {
+    const k = `${c.orderId}|${c.seatId}`;
+    if (seatKey.has(k)) put(labelOf.get(seatKey.get(k)!)!, seatFloor.get(k) ?? '', 0, 1);
+  }
+  for (const x of src) if (['gift3f', 'gift3fp'].includes(x.key)) put(x.label, '3F', x.total, x.done);
+  const era = src.find((x) => x.key === 'era');
+  if (era) put('年代', '3–5F', era.total, era.done);
+  const fo = (f: string) => ['2M', '2F', '3F', '3–5F', '4F', '5F'].indexOf(f);
+  const order = ['尊榮', '感恩', '單賣', '公益', '網紅', 'VIP', '招待', '贈席', '年代'];
+  const lo = (l: string) => { const i = order.findIndex((o) => l.includes(o)); return i < 0 ? 99 : i; };
+  return [...rows.values()].filter((r) => r.total || r.done).sort((a, b) => lo(a.label) - lo(b.label) || a.label.localeCompare(b.label) || fo(a.floor) - fo(b.floor));
 }
 
 export async function getBoxCfg(db: Db): Promise<BoxCfg> {

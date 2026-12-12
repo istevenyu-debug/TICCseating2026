@@ -254,7 +254,7 @@ export default function AdminApp() {
       {tab === 'price' && <Price />}
       {tab === 'groups' && <Groups />}
       {tab === 'pre' && <Preorders />}
-      {tab === 'gates' && <Gates />}
+      {tab === 'gates' && <><Gates /><EntryReport /></>}
       {tab === 'links' && <Links />}
       {tab === 'orders' && <Orders />}
       {tab === 'tickets' && <Tickets />}
@@ -3769,6 +3769,44 @@ function CashSale() {
 
 /* ---------- 演出前提醒信（12-02）：一早寄給所有有 Email 的人，不附 QR ---------- */
 type RemView = { at: string; text: string; scheduled: boolean; firedAt?: string; count?: number; orders: number; heads: number; noEmail: number; lost: number; skipHonor?: number; sample?: { name: string; html: string }; result: { sent: number; queued: number; failed: number } | null };
+/** 12-12：入場統計（每種票、每層樓 應入場／已入場） */
+function EntryReport() {
+  const { st } = useAdmin();
+  const [rows, setRows] = useState<{ label: string; floor: string; total: number; done: number }[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  if (st.user.role !== 'admin') return null;
+  const load = async () => {
+    setBusy(true);
+    const r = await fetch('/api/admin/action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'entry.report' }) }).then((x) => x.json()).catch(() => null);
+    setBusy(false);
+    if (r?.ok) setRows(r.data);
+  };
+  const pct = (d: number, t: number) => (t ? `${Math.round((d / t) * 100)}%` : '');
+  return (
+    <div className="card">
+      <h2>入場統計（每種票、每層樓）</h2>
+      <p className="small muted" style={{ marginTop: 0 }}>應入場＝已劃位的座位；已入場＝驗票紀錄。我們的票照座位所在樓層算；年代 QR 沒有座位，只算總數。</p>
+      <button className="btn" disabled={busy} onClick={load}>{rows ? '重新計算' : '計算'}</button>
+      {rows && (
+        <table className="tbl" style={{ marginTop: 8, width: '100%' }}>
+          <thead><tr><th>票種</th><th>樓層</th><th style={{ textAlign: 'right' }}>應入場</th><th style={{ textAlign: 'right' }}>已入場</th><th style={{ textAlign: 'right' }}>入場率</th></tr></thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={`${r.label}|${r.floor}`} style={/公益/.test(r.label) ? { background: '#fff7e6', fontWeight: 700 } : undefined}>
+                <td>{r.label}</td><td>{r.floor}</td><td style={{ textAlign: 'right' }}>{r.total}</td><td style={{ textAlign: 'right' }}>{r.done}</td><td style={{ textAlign: 'right' }}>{pct(r.done, r.total)}</td>
+              </tr>
+            ))}
+            <tr style={{ borderTop: '2px solid #333', fontWeight: 700 }}>
+              <td>合計</td><td></td><td style={{ textAlign: 'right' }}>{rows.reduce((a, r) => a + r.total, 0)}</td><td style={{ textAlign: 'right' }}>{rows.reduce((a, r) => a + r.done, 0)}</td>
+              <td style={{ textAlign: 'right' }}>{pct(rows.reduce((a, r) => a + r.done, 0), rows.reduce((a, r) => a + r.total, 0))}</td>
+            </tr>
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
 /** 12-11：活動結束，停止自動作業（電子發票除外） */
 type AutoStopV = { on: boolean; at: string | null; by: string; queued: number };
 function AutoStopCard() {

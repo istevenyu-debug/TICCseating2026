@@ -109,6 +109,7 @@ const action = z.discriminatedUnion('action', [
   z.object({ action: z.literal('charity.cancel'), code: z.string().max(20) }),
   z.object({ action: z.literal('reminder.get') }),
   z.object({ action: z.literal('autoStop.get') }),
+  z.object({ action: z.literal('entry.report') }),
   z.object({ action: z.literal('autoStop.set'), on: z.boolean() }),
   z.object({ action: z.literal('reminder.save'), at: z.string().max(40).optional(), text: z.string().max(2000).optional(), scheduled: z.boolean().optional() }),
   z.object({ action: z.literal('reminder.test'), to: z.string().max(120) }),
@@ -357,6 +358,7 @@ export async function POST(req: Request) {
       }
       case 'order.confirm': { const r = await A.confirmPayment(db, who, a.id, {}, new Date(), originOf(req)); return { ...r, delivery: await deliver(db, { orderId: a.id }) }; }
       case 'reminder.get': mustBeAdmin(); return reminderView(db);
+      case 'entry.report': mustBeAdmin(); return (await import('@/lib/checkinBoard')).entryReport(db);
       case 'autoStop.get': mustBeAdmin(); return { ...(await getAutoStop(db)), queued: await queuedCount(db) };
       case 'autoStop.set': mustBeAdmin(); return setAutoStop(db, who, a.on);
       case 'reminder.save': mustBeAdmin(); await saveReminder(db, who, a); return reminderView(db);
