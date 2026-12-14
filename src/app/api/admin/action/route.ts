@@ -111,7 +111,7 @@ const action = z.discriminatedUnion('action', [
   z.object({ action: z.literal('autoStop.get') }),
   z.object({ action: z.literal('entry.report') }),
   z.object({ action: z.literal('eraManual.list') }),
-  z.object({ action: z.literal('eraManual.add'), n: z.number().int(), kind: z.enum(['era', 'own']).optional(), floor: z.string().max(4).optional(), by: z.string().max(40).optional(), note: z.string().max(200).optional() }),
+  z.object({ action: z.literal('eraManual.add'), n: z.number().int(), kind: z.enum(['era', 'own']).optional(), box: z.string().max(10).optional(), floor: z.string().max(4).optional(), by: z.string().max(40).optional(), note: z.string().max(200).optional() }),
   z.object({ action: z.literal('eraManual.del'), id: z.string().max(20) }),
   z.object({ action: z.literal('autoStop.set'), on: z.boolean() }),
   z.object({ action: z.literal('reminder.save'), at: z.string().max(40).optional(), text: z.string().max(2000).optional(), scheduled: z.boolean().optional() }),

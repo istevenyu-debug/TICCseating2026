@@ -57,6 +57,7 @@ export async function updateBoardLink(db: Db, actor: string, v: { renew?: boolea
 /** 預設歸屬：尊榮／感恩（買五送一併入感恩）＋「贈席」；招待；VIP 排；3F 贈票；年代各樓 */
 export function defaultBox(key: string, label: string): string {
   if (key === 'era') return '年代';
+  if (key.startsWith('manual:')) return key.slice(7); // 補登驗票（自己賣）：選的類別
   if (key === 'gift3f' || key === 'gift3fp') return '3F 贈票';
   if (key === 'viprow') return 'VIP';
   if (key === 'vip:VIP') return 'VIP';
@@ -122,7 +123,8 @@ async function sources(db: Db) {
   // 12-14：年代紙本人工補登算已驗
   const man = await (await import('./eraManual')).eraManualTotal(db);
   src.get('era')!.done += man.total;
-  if (man.ownTotal) { add('manual', '補登驗票（自己賣）', 0); src.get('manual')!.done += man.ownTotal; }
+  // 自己賣補登：照選的類別算進那一框（例：公益）；沒選的算「其他」
+  for (const x of man.ownBox) { const k = `manual:${x.box}`; add(k, `補登驗票（${x.box}）`, 0); src.get(k)!.done += x.n; }
   // 已驗
   const ck = await db.select({ serial: t.checkin.serial, orderId: t.checkin.orderId, seatId: t.checkin.seatId, gateId: t.checkin.gateId })
     .from(t.checkin).where(eq(t.checkin.eventId, ev.id));
@@ -155,8 +157,8 @@ export async function entryReport(db: Db) {
     if (seatKey.has(k)) put(labelOf.get(seatKey.get(k)!)!, seatFloor.get(k) ?? '', 0, 1);
   }
   for (const x of src) if (['gift3f', 'gift3fp'].includes(x.key)) put(x.label, '3F', x.total, x.done);
-  // 補登驗票（自己賣）：照補登時選的樓層
-  for (const [f, n] of Object.entries((await (await import('./eraManual')).eraManualTotal(db)).ownByFloor)) put('補登驗票（自己賣）', f, 0, n);
+  // 補登驗票（自己賣）：照補登時選的類別、樓層（例：公益 4F）
+  for (const x of (await (await import('./eraManual')).eraManualTotal(db)).ownBox) put(x.box === '其他' ? '補登驗票（其他）' : x.box, x.floor, 0, x.n);
   const era = src.find((x) => x.key === 'era');
   if (era) put('年代', '3–5F', era.total, era.done);
   const fo = (f: string) => ['2M', '2F', '3F', '3–5F', '4F', '5F'].indexOf(f);

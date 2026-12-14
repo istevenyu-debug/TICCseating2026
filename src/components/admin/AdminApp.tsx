@@ -3770,13 +3770,14 @@ function CashSale() {
 /* ---------- 演出前提醒信（12-02）：一早寄給所有有 Email 的人，不附 QR ---------- */
 type RemView = { at: string; text: string; scheduled: boolean; firedAt?: string; count?: number; orders: number; heads: number; noEmail: number; lost: number; skipHonor?: number; sample?: { name: string; html: string }; result: { sent: number; queued: number; failed: number } | null };
 /** 12-14：補登驗票（年代、自己賣；QR 掃不出來、負責人收票） */
-type EraMan = { id: string; n: number; floor: string; by: string; note: string; at: string; kind?: 'era' | 'own' };
+type EraMan = { id: string; n: number; floor: string; by: string; note: string; at: string; kind?: 'era' | 'own'; box?: string };
 function EraManualCard() {
   const { st, setMsg } = useAdmin();
   const [list, setList] = useState<EraMan[] | null>(null);
   const [n, setN] = useState('');
   const [floor, setFloor] = useState('');
   const [kind, setKind] = useState<'era' | 'own'>('era');
+  const [box, setBox] = useState('公益');
   const [by, setBy] = useState('');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
@@ -3794,10 +3795,11 @@ function EraManualCard() {
   return (
     <div className="card">
       <h2>補登驗票</h2>
-      <p className="small muted" style={{ marginTop: 0 }}>當天沒掃到、但確定入場的（例如 QR 掃不出來、負責人直接收票），在這裡補登張數。<b>年代</b>算進「年代已入場」「年代紙本已入場」；<b>自己賣</b>算進「已入場」。兩種都進即時看板、入場統計。之後若改用逐張補登，記得刪掉這裡的張數，避免重複。</p>
-      <form className="row" style={{ gap: 6, flexWrap: 'wrap' }} onSubmit={async (e) => { e.preventDefault(); if (await run({ action: 'eraManual.add', n: Number(n), kind, floor, by, note }, `已補登 ${n} 張`)) { setN(''); setNote(''); } }}>
+      <p className="small muted" style={{ marginTop: 0 }}>當天沒掃到、但確定入場的（例如 QR 掃不出來、負責人直接收票），在這裡補登張數。<b>年代</b>算進「年代已入場」「年代紙本已入場」；<b>自己賣</b>算進「已入場」，並照選的<b>類別</b>（例：公益）算進看板那一框、入場統計那一行。之後若改用逐張補登，記得刪掉這裡的張數，避免重複。</p>
+      <form className="row" style={{ gap: 6, flexWrap: 'wrap' }} onSubmit={async (e) => { e.preventDefault(); if (await run({ action: 'eraManual.add', n: Number(n), kind, box: kind === 'own' ? box : undefined, floor, by, note }, `已補登 ${n} 張`)) { setN(''); setNote(''); } }}>
         <input value={n} onChange={(e) => setN(e.target.value.replace(/\D/g, ''))} placeholder="張數" inputMode="numeric" style={{ width: 80 }} aria-label="張數" />
         <select value={kind} onChange={(e) => setKind(e.target.value as 'era' | 'own')} aria-label="票種"><option value="era">年代</option><option value="own">自己賣</option></select>
+        {kind === 'own' && <select value={box} onChange={(e) => setBox(e.target.value)} aria-label="類別">{['尊榮', '尊榮贈席', '感恩', '感恩贈席', '2M 單賣', '3F 單賣', '公益', '網紅', 'VIP', '3F 贈票', '其他'].map((b) => <option key={b}>{b}</option>)}</select>}
         <select value={floor} onChange={(e) => setFloor(e.target.value)} aria-label="樓層"><option value="">不分樓層</option><option>2M</option><option>3F</option><option>4F</option><option>5F</option></select>
         <input value={by} onChange={(e) => setBy(e.target.value)} placeholder="收票人" style={{ width: 110 }} aria-label="收票人" />
         <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="備註（例：QR 點陣印刷掃不出來）" style={{ flex: 1, minWidth: 160 }} aria-label="備註" />
@@ -3807,7 +3809,7 @@ function EraManualCard() {
         <div style={{ marginTop: 8 }}>
           {list.map((x) => (
             <div key={x.id} className="row small" style={{ justifyContent: 'space-between', borderBottom: '1px solid #eee', padding: '4px 0' }}>
-              <span><b>{x.kind === 'own' ? '自己賣' : '年代'} {x.n} 張</b>　{x.floor || '不分樓層'}　{x.by && `收票人 ${x.by}　`}{x.note}　<span className="muted">{tw(x.at)}</span></span>
+              <span><b>{x.kind === 'own' ? `自己賣・${x.box || '其他'}` : '年代'} {x.n} 張</b>　{x.floor || '不分樓層'}　{x.by && `收票人 ${x.by}　`}{x.note}　<span className="muted">{tw(x.at)}</span></span>
               <button className="btn small danger" disabled={busy} onClick={() => { if (window.confirm(`刪除這筆補登（${x.n} 張）？`)) run({ action: 'eraManual.del', id: x.id }, '已刪除'); }}>刪除</button>
             </div>
           ))}

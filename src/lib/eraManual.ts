@@ -14,7 +14,8 @@ import { BookingError } from './booking';
 const KEY = 'era.manual';
 export const MANUAL_FLOORS = ['', '2M', '3F', '4F', '5F'] as const;
 export type ManualKind = 'era' | 'own';
-export type EraManual = { id: string; n: number; floor: string; by: string; note: string; at: string; kind?: ManualKind };
+export type EraManual = { id: string; n: number; floor: string; by: string; note: string; at: string; kind?: ManualKind; /** 自己賣：算進看板哪一框（公益、2M 單賣…；空白＝其他） */ box?: string };
+export const OWN_BOXES = ['尊榮', '尊榮贈席', '感恩', '感恩贈席', '2M 單賣', '3F 單賣', '公益', '網紅', 'VIP', '3F 贈票', '其他'] as const;
 export const kindOf = (x: EraManual): ManualKind => (x.kind === 'own' ? 'own' : 'era');
 export const KIND_NAME: Record<ManualKind, string> = { era: '年代', own: '自己賣' };
 
@@ -30,20 +31,23 @@ export async function eraManualTotal(db: Db) {
   const list = await listEraManual(db);
   const byFloor: Record<string, number> = {};
   const own: Record<string, number> = {};
+  const ownBox: { box: string; floor: string; n: number }[] = [];
   for (const x of list) {
     const f = x.floor || '不分';
-    if (kindOf(x) === 'own') own[f] = (own[f] ?? 0) + x.n; else byFloor[f] = (byFloor[f] ?? 0) + x.n;
+    if (kindOf(x) === 'own') { own[f] = (own[f] ?? 0) + x.n; ownBox.push({ box: x.box || '其他', floor: f, n: x.n }); } else byFloor[f] = (byFloor[f] ?? 0) + x.n;
   }
   const sum = (k: ManualKind) => list.filter((x) => kindOf(x) === k).reduce((a, x) => a + x.n, 0);
   /** total＝年代補登；ownTotal＝自己賣補登 */
-  return { total: sum('era'), byFloor, ownTotal: sum('own'), ownByFloor: own };
+  return { total: sum('era'), byFloor, ownTotal: sum('own'), ownByFloor: own, ownBox };
 }
-export async function addEraManual(db: Db, actor: string, v: { n: number; floor?: string; by?: string; note?: string; kind?: string }, now = new Date()) {
+export async function addEraManual(db: Db, actor: string, v: { n: number; floor?: string; by?: string; note?: string; kind?: string; box?: string }, now = new Date()) {
   if (!Number.isInteger(v.n) || v.n < 1 || v.n > 5000) throw new BookingError('INVALID', '請填張數（1–5000 的整數）');
   const floor = (v.floor ?? '').trim();
   if (!(MANUAL_FLOORS as readonly string[]).includes(floor)) throw new BookingError('INVALID', '樓層只能是 2M、3F、4F、5F 或不分');
   const kind: ManualKind = v.kind === 'own' ? 'own' : 'era';
-  const e: EraManual = { id: randomBytes(4).toString('hex'), n: v.n, floor, by: (v.by ?? '').trim().slice(0, 40), note: (v.note ?? '').trim().slice(0, 200), at: now.toISOString(), kind };
+  const box = kind === 'own' ? (v.box ?? '').trim() : '';
+  if (box && !(OWN_BOXES as readonly string[]).includes(box)) throw new BookingError('INVALID', '類別不對');
+  const e: EraManual = { id: randomBytes(4).toString('hex'), n: v.n, floor, by: (v.by ?? '').trim().slice(0, 40), note: (v.note ?? '').trim().slice(0, 200), at: now.toISOString(), kind, ...(box ? { box } : {}) };
   const list = [...(await listEraManual(db)), e];
   await save(db, list);
   await db.insert(t.auditLog).values({ actor, action: 'era_manual_add', target: KEY, detail: JSON.stringify(e) });
