@@ -31,7 +31,7 @@ type Notice = { id: number; orderId: number | null; channel: string; template: s
 type Pre = { id: number; no: string; items: { kind: string; id: number; name: string; price: number; qty: number }[]; amount: number; name: string; phone: string; email: string;
   paidAmount: number; last5: string; status: string; note: string; createdAt: string; confirmedAt: string | null; confirmedBy: string | null; isNew: boolean; linkCode: string | null; invoice: string; source: string; answers: { q: string; a: string }[]; invType: string; invTitle: string; invCode: string; seq: number | null; lineName: string; waitlist: boolean; paidOkAt: string | null; paidOkBy: string | null; lineOk: string[]; released: string[]; needGroups: Record<string, string[]>; progress: { left: number; held: number; pending: number; paid: number } | null; invoiceState: { status: string; invoiceNo: string; checks: number } | null };
 type Gate = { id: number; name: string; token: string; active: boolean; count: number };
-type Checkins = { total: number; entered: number; era: number; eraPaperIn?: number; eraSeatIn?: number; eraPaperSold?: number; eraListed?: number; recent: { id: number; serial: string; at: string; manual: boolean; gate: string; seatId: string; holder: string | null }[] };
+type Checkins = { total: number; entered: number; era: number; eraManual?: number; eraPaperIn?: number; eraSeatIn?: number; eraPaperSold?: number; eraListed?: number; recent: { id: number; serial: string; at: string; manual: boolean; gate: string; seatId: string; holder: string | null }[] };
 type EinvPublic = { enabled: boolean; mode: 'mock' | 'test' | 'prod'; timing: 'auto' | 'review'; merchantId: string; keySet: boolean; ivSet: boolean; taxType: string; itemName: string; log: { at: string; actor: string; detail: string }[] };
 type Inv = { id: number; orderNo: string; status: string; env: string; invoiceNo: string; invoiceDate: string; randomNumber: string; amount: number; buyer: string; checks: string[]; error: string | null;
   issuedBy: string | null; voidReason: string | null; lines: { name: string; qty: number; unit: string; price: number; amount: number }[]; name: string; phone: string; email: string; paidAmount: number | null; invType: string; invCode: string; invTitle: string; preorderId: number | null; confirmedAt: string | null };
@@ -254,7 +254,7 @@ export default function AdminApp() {
       {tab === 'price' && <Price />}
       {tab === 'groups' && <Groups />}
       {tab === 'pre' && <Preorders />}
-      {tab === 'gates' && <><Gates /><EntryReport /></>}
+      {tab === 'gates' && <><Gates /><EraManualCard /><EntryReport /></>}
       {tab === 'links' && <Links />}
       {tab === 'orders' && <Orders />}
       {tab === 'tickets' && <Tickets />}
@@ -2539,7 +2539,7 @@ function Gates() {
         <div className="stat"><b>{c.total - c.entered}</b><span>未入場</span></div>
         <div className="stat"><b>{pct}%</b><span>入場率</span></div>
         <div className="stat"><b>{c.era}</b><span>年代票已入場</span></div>
-        <div className="stat"><b>{c.eraPaperIn ?? 0}{c.eraListed ? ` / ${c.eraPaperSold ?? 0}` : ''}</b><span>年代紙本已入場{c.eraListed ? '／售出' : ''}{c.eraSeatIn ? `（打座號 ${c.eraSeatIn}）` : ''}</span></div>
+        <div className="stat"><b>{c.eraPaperIn ?? 0}{c.eraListed ? ` / ${c.eraPaperSold ?? 0}` : ''}</b><span>年代紙本已入場{c.eraListed ? '／售出' : ''}{c.eraSeatIn ? `（打座號 ${c.eraSeatIn}）` : ''}{c.eraManual ? `（人工補登 ${c.eraManual}）` : ''}</span></div>
       </div>
       {st.board && <BoardAdmin b={st.board} eventName={st.event.name} act={act} busy={busy} sure={sure} confirm2={confirm2} setMsg={setMsg} />}
       <CrewAdmin />
@@ -3769,6 +3769,53 @@ function CashSale() {
 
 /* ---------- 演出前提醒信（12-02）：一早寄給所有有 Email 的人，不附 QR ---------- */
 type RemView = { at: string; text: string; scheduled: boolean; firedAt?: string; count?: number; orders: number; heads: number; noEmail: number; lost: number; skipHonor?: number; sample?: { name: string; html: string }; result: { sent: number; queued: number; failed: number } | null };
+/** 12-14：年代紙本人工補登（QR 掃不出來、負責人收票） */
+type EraMan = { id: string; n: number; floor: string; by: string; note: string; at: string };
+function EraManualCard() {
+  const { st, setMsg } = useAdmin();
+  const [list, setList] = useState<EraMan[] | null>(null);
+  const [n, setN] = useState('');
+  const [floor, setFloor] = useState('');
+  const [by, setBy] = useState('');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const post = (body: Record<string, unknown>) => fetch('/api/admin/action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    .then((x) => x.json()).catch(() => ({ ok: false, message: '網路連線異常' }));
+  useEffect(() => { if (st.user.role === 'admin') post({ action: 'eraManual.list' }).then((r) => r.ok && setList(r.data)); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (st.user.role !== 'admin' || !list) return null;
+  const run = async (body: Record<string, unknown>, ok: string) => {
+    setBusy(true); const r = await post(body); setBusy(false);
+    if (!r.ok) { setMsg({ kind: 'err', text: r.message }); return false; }
+    setList(r.data); setMsg({ kind: 'ok', text: `${ok}（上方數字重新整理後更新）` }); return true;
+  };
+  const total = list.reduce((a, x) => a + x.n, 0);
+  const tw = (iso: string) => new Date(iso).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+  return (
+    <div className="card">
+      <h2>年代紙本人工補登</h2>
+      <p className="small muted" style={{ marginTop: 0 }}>年代紙本 QR 掃不出來、負責人直接收票的，在這裡補登張數。會算進「年代已入場」「年代紙本已入場」、即時看板、入場統計。之後若改用逐張排號補登，記得刪掉這裡的張數，避免重複。</p>
+      <form className="row" style={{ gap: 6, flexWrap: 'wrap' }} onSubmit={async (e) => { e.preventDefault(); if (await run({ action: 'eraManual.add', n: Number(n), floor, by, note }, `已補登 ${n} 張`)) { setN(''); setNote(''); } }}>
+        <input value={n} onChange={(e) => setN(e.target.value.replace(/\D/g, ''))} placeholder="張數" inputMode="numeric" style={{ width: 80 }} aria-label="張數" />
+        <select value={floor} onChange={(e) => setFloor(e.target.value)} aria-label="樓層"><option value="">不分樓層</option><option>3F</option><option>4F</option><option>5F</option></select>
+        <input value={by} onChange={(e) => setBy(e.target.value)} placeholder="收票人" style={{ width: 110 }} aria-label="收票人" />
+        <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="備註（例：QR 點陣印刷掃不出來）" style={{ flex: 1, minWidth: 160 }} aria-label="備註" />
+        <button className="btn pri" disabled={busy || !n}>補登</button>
+      </form>
+      {list.length ? (
+        <div style={{ marginTop: 8 }}>
+          {list.map((x) => (
+            <div key={x.id} className="row small" style={{ justifyContent: 'space-between', borderBottom: '1px solid #eee', padding: '4px 0' }}>
+              <span><b>{x.n} 張</b>　{x.floor || '不分樓層'}　{x.by && `收票人 ${x.by}　`}{x.note}　<span className="muted">{tw(x.at)}</span></span>
+              <button className="btn small danger" disabled={busy} onClick={() => { if (window.confirm(`刪除這筆補登（${x.n} 張）？`)) run({ action: 'eraManual.del', id: x.id }, '已刪除'); }}>刪除</button>
+            </div>
+          ))}
+          <div className="small" style={{ marginTop: 4 }}><b>合計 {total} 張</b></div>
+        </div>
+      ) : <p className="small muted">還沒有補登</p>}
+    </div>
+  );
+}
+
 /** 12-12：入場統計（每種票、每層樓 應入場／已入場） */
 function EntryReport() {
   const { st } = useAdmin();

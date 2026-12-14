@@ -119,6 +119,8 @@ async function sources(db: Db) {
   add('era', '年代', 0);
   for (const x of era) { if (['3F', '4F', '5F'].includes(eraFloorOf(x.floor)) || /輪椅/.test(x.floor)) add('era', '年代', 1); } // 輪椅席也要入場（12-07）
   const eraAt = era.reduce<Date | null>((a, x) => (!a || x.at > a ? x.at : a), null);
+  // 12-14：年代紙本人工補登算已驗
+  { const man = await (await import('./eraManual')).eraManualTotal(db); src.get('era')!.done += man.total; }
   // 已驗
   const ck = await db.select({ serial: t.checkin.serial, orderId: t.checkin.orderId, seatId: t.checkin.seatId, gateId: t.checkin.gateId })
     .from(t.checkin).where(eq(t.checkin.eventId, ev.id));

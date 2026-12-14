@@ -1,0 +1,23 @@
+import { describe, expect, it } from 'vitest';
+import { createPgliteDb } from '@/db/client';
+import { createEvent, seedVenue } from '@/db/seed';
+import { addEraManual, delEraManual, eraManualTotal } from '@/lib/eraManual';
+import { checkinSummary } from '@/lib/ticket';
+import { entryReport } from '@/lib/checkinBoard';
+
+describe('年代紙本人工補登（12-14）', () => {
+  it('補登張數算進年代、年代紙本、入場統計；可刪除；擋不合理的數字', async () => {
+    const db = await createPgliteDb();
+    await seedVenue(db);
+    await createEvent(db, { name: '萬變中', showAt: new Date('2026-12-09T18:30:00+08:00'), vipInstalled: false, holdMinutes: 60 });
+    const l = await addEraManual(db, '管理員', { n: 85, by: '林', note: 'QR 點陣印刷掃不出來' });
+    await expect(addEraManual(db, '管理員', { n: 0 })).rejects.toThrow('張數');
+    await expect(addEraManual(db, '管理員', { n: 3, floor: '2M' })).rejects.toThrow('樓層');
+    expect(await eraManualTotal(db)).toEqual({ total: 85, byFloor: { 不分: 85 } });
+    const s = await checkinSummary(db);
+    expect([s.era, s.eraPaperIn, s.eraManual]).toEqual([85, 85, 85]);
+    expect((await entryReport(db)).find((r) => r.label === '年代')?.done).toBe(85);
+    await delEraManual(db, '管理員', l[0].id);
+    expect((await eraManualTotal(db)).total).toBe(0);
+  });
+});
