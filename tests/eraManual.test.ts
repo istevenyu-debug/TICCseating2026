@@ -3,7 +3,7 @@ import { createPgliteDb } from '@/db/client';
 import { createEvent, seedVenue } from '@/db/seed';
 import { addEraManual, delEraManual, eraManualTotal } from '@/lib/eraManual';
 import { checkinSummary } from '@/lib/ticket';
-import { entryReport } from '@/lib/checkinBoard';
+import { boardData, entryReport } from '@/lib/checkinBoard';
 
 describe('年代紙本人工補登（12-14）', () => {
   it('補登張數算進年代、年代紙本、入場統計；可刪除；擋不合理的數字', async () => {
@@ -22,6 +22,9 @@ describe('年代紙本人工補登（12-14）', () => {
     const s2 = await checkinSummary(db);
     expect([s2.entered, s2.era, s2.ownManual]).toEqual([4, 85, 4]);
     expect((await entryReport(db)).find((r) => r.label === '補登驗票（自己賣）')).toMatchObject({ floor: '2M', done: 4 });
+    const b = await boardData(db);
+    expect(b.done).toBe(89);
+    expect(b.gates).toContainEqual({ name: '補登驗票', n: 89 });
     await delEraManual(db, '管理員', l[0].id);
     expect((await eraManualTotal(db)).total).toBe(0);
     expect((await eraManualTotal(db)).ownTotal).toBe(4);

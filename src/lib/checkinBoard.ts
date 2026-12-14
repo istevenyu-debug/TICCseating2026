@@ -201,8 +201,10 @@ export async function boardData(db: Db) {
   const gates = await db.select({ id: t.gate.id, name: t.gate.name }).from(t.gate).where(eq(t.gate.eventId, ev.id)).orderBy(t.gate.sort, t.gate.id);
   return {
     event: ev.name, showAt: ev.showAt.toISOString(), at: new Date().toISOString(), eraAt: eraAt?.toISOString() ?? null,
-    boxes, total: src.reduce((a, s) => a + s.total, 0), done: ck.length,
-    gates: [...gates.map((g) => ({ name: g.name, n: ck.filter((c) => c.gateId === g.id).length })), ...(ck.some((c) => !c.gateId) ? [{ name: '後台', n: ck.filter((c) => !c.gateId).length }] : [])].filter((g) => g.n > 0),
+    // 12-15：總已驗＝各來源加總（含補登驗票），不只掃描紀錄
+    boxes, total: src.reduce((a, s) => a + s.total, 0), done: src.reduce((a, s) => a + s.done, 0),
+    gates: [...gates.map((g) => ({ name: g.name, n: ck.filter((c) => c.gateId === g.id).length })), ...(ck.some((c) => !c.gateId) ? [{ name: '後台', n: ck.filter((c) => !c.gateId).length }] : []),
+      { name: '補登驗票', n: src.reduce((a, s) => a + s.done, 0) - ck.length }].filter((g) => g.n > 0),
   };
 }
 
