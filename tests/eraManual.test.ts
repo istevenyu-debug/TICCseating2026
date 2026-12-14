@@ -12,12 +12,18 @@ describe('年代紙本人工補登（12-14）', () => {
     await createEvent(db, { name: '萬變中', showAt: new Date('2026-12-09T18:30:00+08:00'), vipInstalled: false, holdMinutes: 60 });
     const l = await addEraManual(db, '管理員', { n: 85, by: '林', note: 'QR 點陣印刷掃不出來' });
     await expect(addEraManual(db, '管理員', { n: 0 })).rejects.toThrow('張數');
-    await expect(addEraManual(db, '管理員', { n: 3, floor: '2M' })).rejects.toThrow('樓層');
-    expect(await eraManualTotal(db)).toEqual({ total: 85, byFloor: { 不分: 85 } });
+    await expect(addEraManual(db, '管理員', { n: 3, floor: '6F' })).rejects.toThrow('樓層');
+    expect(await eraManualTotal(db)).toEqual({ total: 85, byFloor: { 不分: 85 }, ownTotal: 0, ownByFloor: {} });
     const s = await checkinSummary(db);
     expect([s.era, s.eraPaperIn, s.eraManual]).toEqual([85, 85, 85]);
     expect((await entryReport(db)).find((r) => r.label === '年代')?.done).toBe(85);
+    // 自己賣：算進已入場、入場統計照樓層
+    await addEraManual(db, '管理員', { n: 4, kind: 'own', floor: '2M' });
+    const s2 = await checkinSummary(db);
+    expect([s2.entered, s2.era, s2.ownManual]).toEqual([4, 85, 4]);
+    expect((await entryReport(db)).find((r) => r.label === '補登驗票（自己賣）')).toMatchObject({ floor: '2M', done: 4 });
     await delEraManual(db, '管理員', l[0].id);
     expect((await eraManualTotal(db)).total).toBe(0);
+    expect((await eraManualTotal(db)).ownTotal).toBe(4);
   });
 });

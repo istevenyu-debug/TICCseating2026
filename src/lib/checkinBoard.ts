@@ -120,7 +120,9 @@ async function sources(db: Db) {
   for (const x of era) { if (['3F', '4F', '5F'].includes(eraFloorOf(x.floor)) || /輪椅/.test(x.floor)) add('era', '年代', 1); } // 輪椅席也要入場（12-07）
   const eraAt = era.reduce<Date | null>((a, x) => (!a || x.at > a ? x.at : a), null);
   // 12-14：年代紙本人工補登算已驗
-  { const man = await (await import('./eraManual')).eraManualTotal(db); src.get('era')!.done += man.total; }
+  const man = await (await import('./eraManual')).eraManualTotal(db);
+  src.get('era')!.done += man.total;
+  if (man.ownTotal) { add('manual', '補登驗票（自己賣）', 0); src.get('manual')!.done += man.ownTotal; }
   // 已驗
   const ck = await db.select({ serial: t.checkin.serial, orderId: t.checkin.orderId, seatId: t.checkin.seatId, gateId: t.checkin.gateId })
     .from(t.checkin).where(eq(t.checkin.eventId, ev.id));
@@ -153,6 +155,8 @@ export async function entryReport(db: Db) {
     if (seatKey.has(k)) put(labelOf.get(seatKey.get(k)!)!, seatFloor.get(k) ?? '', 0, 1);
   }
   for (const x of src) if (['gift3f', 'gift3fp'].includes(x.key)) put(x.label, '3F', x.total, x.done);
+  // 補登驗票（自己賣）：照補登時選的樓層
+  for (const [f, n] of Object.entries((await (await import('./eraManual')).eraManualTotal(db)).ownByFloor)) put('補登驗票（自己賣）', f, 0, n);
   const era = src.find((x) => x.key === 'era');
   if (era) put('年代', '3–5F', era.total, era.done);
   const fo = (f: string) => ['2M', '2F', '3F', '3–5F', '4F', '5F'].indexOf(f);

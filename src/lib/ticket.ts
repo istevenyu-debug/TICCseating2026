@@ -436,9 +436,9 @@ export async function checkinSummary(db: Db, now = new Date()) {
   // 年代紙本賣了幾張：新版年代名單（行前通知用的，有取票方式）
   const eb = await db.select({ pickup: t.eraBuyer.pickup }).from(t.eraBuyer).where(eq(t.eraBuyer.eventId, ev.id));
   const eraPaperSold = eb.filter((x) => /郵寄|現場|紙本|取票|超商|門市|劇場/.test(x.pickup) && !/電子/.test(x.pickup)).length;
-  // 12-14：年代紙本人工補登（掃不出來、負責人收票）
+  // 12-14：補登驗票（年代、自己賣）
   const man = await (await import('./eraManual')).eraManualTotal(db);
-  return { total, entered, era: era + man.total, eraPaperIn: eraPaperIn + man.total, eraSeatIn, eraManual: man.total, eraPaperSold, eraListed: eb.length, recent: recent.map((r) => ({ ...r, holder: r.holder ?? giftRows.find((x) => x.serial === r.serial)?.holderName
+  return { total, entered: entered + man.ownTotal, era: era + man.total, eraPaperIn: eraPaperIn + man.total, eraSeatIn, eraManual: man.total, ownManual: man.ownTotal, eraPaperSold, eraListed: eb.length, recent: recent.map((r) => ({ ...r, holder: r.holder ?? giftRows.find((x) => x.serial === r.serial)?.holderName
       ?? (isGiftPaperSerial(r.serial) ? `紙本贈席 ${giftRows.find((x) => giftPaperSerial(x.no) === r.serial)?.group ?? ''}` : null)
       ?? (r.serial.startsWith('ERA:SEAT-') ? `年代紙本（打座號 ${r.serial.slice(9)}）` : r.serial.startsWith('ERA:') ? '年代票' : null), at: r.at.toISOString(), gate: r.gate ?? '後台' })) };
 }

@@ -1,5 +1,7 @@
 /**
- * 12-14：年代紙本票人工補登。當天年代紙本 QR（點陣印表機印的）完全掃不出來，負責人直接收票。
+ * 12-14：補登驗票（原「年代紙本人工補登」）：票種分「年代」「自己賣」（我們的票），樓層 2M、3F、4F、5F 或不分。
+ * 年代：算進年代已入場、年代紙本已入場；自己賣：算進本系統已入場。兩種都進即時看板、入場統計。
+ * 最早是年代紙本票人工補登。當天年代紙本 QR（點陣印表機印的）完全掃不出來，負責人直接收票。
  * 後台「九、驗票」填張數（可分樓層），算進年代已入場、年代紙本已入場、即時看板、入場統計。
  * 之後若改用逐張排號補登（掃描檔），請刪掉這裡的張數，避免重複。
  */
@@ -10,8 +12,11 @@ import * as t from '@/db/schema';
 import { BookingError } from './booking';
 
 const KEY = 'era.manual';
-export const MANUAL_FLOORS = ['', '3F', '4F', '5F'] as const;
-export type EraManual = { id: string; n: number; floor: string; by: string; note: string; at: string };
+export const MANUAL_FLOORS = ['', '2M', '3F', '4F', '5F'] as const;
+export type ManualKind = 'era' | 'own';
+export type EraManual = { id: string; n: number; floor: string; by: string; note: string; at: string; kind?: ManualKind };
+export const kindOf = (x: EraManual): ManualKind => (x.kind === 'own' ? 'own' : 'era');
+export const KIND_NAME: Record<ManualKind, string> = { era: '年代', own: '自己賣' };
 
 export async function listEraManual(db: Db): Promise<EraManual[]> {
   const [r] = await db.select().from(t.appSetting).where(eq(t.appSetting.key, KEY));
@@ -24,14 +29,21 @@ async function save(db: Db, list: EraManual[]) {
 export async function eraManualTotal(db: Db) {
   const list = await listEraManual(db);
   const byFloor: Record<string, number> = {};
-  for (const x of list) byFloor[x.floor || '不分'] = (byFloor[x.floor || '不分'] ?? 0) + x.n;
-  return { total: list.reduce((a, x) => a + x.n, 0), byFloor };
+  const own: Record<string, number> = {};
+  for (const x of list) {
+    const f = x.floor || '不分';
+    if (kindOf(x) === 'own') own[f] = (own[f] ?? 0) + x.n; else byFloor[f] = (byFloor[f] ?? 0) + x.n;
+  }
+  const sum = (k: ManualKind) => list.filter((x) => kindOf(x) === k).reduce((a, x) => a + x.n, 0);
+  /** total＝年代補登；ownTotal＝自己賣補登 */
+  return { total: sum('era'), byFloor, ownTotal: sum('own'), ownByFloor: own };
 }
-export async function addEraManual(db: Db, actor: string, v: { n: number; floor?: string; by?: string; note?: string }, now = new Date()) {
+export async function addEraManual(db: Db, actor: string, v: { n: number; floor?: string; by?: string; note?: string; kind?: string }, now = new Date()) {
   if (!Number.isInteger(v.n) || v.n < 1 || v.n > 5000) throw new BookingError('INVALID', '請填張數（1–5000 的整數）');
   const floor = (v.floor ?? '').trim();
-  if (!(MANUAL_FLOORS as readonly string[]).includes(floor)) throw new BookingError('INVALID', '樓層只能是 3F、4F、5F 或不分');
-  const e: EraManual = { id: randomBytes(4).toString('hex'), n: v.n, floor, by: (v.by ?? '').trim().slice(0, 40), note: (v.note ?? '').trim().slice(0, 200), at: now.toISOString() };
+  if (!(MANUAL_FLOORS as readonly string[]).includes(floor)) throw new BookingError('INVALID', '樓層只能是 2M、3F、4F、5F 或不分');
+  const kind: ManualKind = v.kind === 'own' ? 'own' : 'era';
+  const e: EraManual = { id: randomBytes(4).toString('hex'), n: v.n, floor, by: (v.by ?? '').trim().slice(0, 40), note: (v.note ?? '').trim().slice(0, 200), at: now.toISOString(), kind };
   const list = [...(await listEraManual(db)), e];
   await save(db, list);
   await db.insert(t.auditLog).values({ actor, action: 'era_manual_add', target: KEY, detail: JSON.stringify(e) });
