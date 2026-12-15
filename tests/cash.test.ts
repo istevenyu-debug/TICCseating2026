@@ -207,8 +207,13 @@ describe('現金購票 4F／5F（12-15）', () => {
     const f4 = s.detail.byArea.find((a) => a.area === '4F')!;
     expect(f4.rows.find((x) => x.cat === '公益')?.n).toBe(3);
     expect((await boardData(db)).boxes.find((b) => b.name === '公益')?.total).toBe(3);
+    // 看板明細：公益框列出買方
+    const { boxDetail } = await import('@/lib/checkinBoard');
+    const bd = await boxDetail(db, '公益');
+    expect(bd.rows.map((r) => [r.seat, r.buyer, r.at])).toEqual([['30 排 1 號', '公益單位', null], ['30 排 2 號', '公益單位', null], ['30 排 3 號', '公益單位', null]]);
     // 5F 一般現金
     await cashSale(db, '網管', { ...base, seatIds: ['45-12'] });
+    expect((await boxDetail(db, '5F 單賣')).rows[0]).toMatchObject({ floor: '5F', buyer: '王小明' });
     expect((await salesOverview(db))!.hall.find((h) => h.key === '5F')!.sold).toBe(1);
   });
 });

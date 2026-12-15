@@ -254,7 +254,7 @@ export default function AdminApp() {
       {tab === 'price' && <Price />}
       {tab === 'groups' && <Groups />}
       {tab === 'pre' && <Preorders />}
-      {tab === 'gates' && <><Gates /><EraManualCard /><EntryReport /></>}
+      {tab === 'gates' && <><Gates /><EraManualCard /><EntryReport /><BoxDetailCard /></>}
       {tab === 'links' && <Links />}
       {tab === 'orders' && <Orders />}
       {tab === 'tickets' && <Tickets />}
@@ -3819,6 +3819,64 @@ function EraManualCard() {
           <div className="small" style={{ marginTop: 4 }}><b>合計 {total} 張</b>（年代 {list.filter((x) => x.kind !== 'own').reduce((a, x) => a + x.n, 0)}、自己賣 {list.filter((x) => x.kind === 'own').reduce((a, x) => a + x.n, 0)}）</div>
         </div>
       ) : <p className="small muted">還沒有補登</p>}
+    </div>
+  );
+}
+
+/** 12-16：看板某一框的明細（買方、驗票） */
+type BoxRow = { floor: string; seat: string; holder: string; buyer: string; phone: string; email: string; orderNo: string; plan: string; at: string | null; gate: string };
+type BoxDet = { name: string; rows: BoxRow[]; manual: { id: string; n: number; floor: string; by: string; note: string; at: string }[]; era: { total: number; done: number } | null };
+function BoxDetailCard() {
+  const { st } = useAdmin();
+  const [boxes, setBoxes] = useState<{ name: string; total: number; done: number }[] | null>(null);
+  const [name, setName] = useState('');
+  const [d, setD] = useState<BoxDet | null>(null);
+  const [only, setOnly] = useState<'' | 'in' | 'out'>('');
+  const [busy, setBusy] = useState(false);
+  const post = (body: Record<string, unknown>) => fetch('/api/admin/action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    .then((x) => x.json()).catch(() => ({ ok: false }));
+  useEffect(() => { if (st.user.role === 'admin') post({ action: 'board.boxList' }).then((r) => r.ok && setBoxes(r.data)); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (st.user.role !== 'admin' || !boxes) return null;
+  const open = async (n: string) => { setName(n); setBusy(true); const r = await post({ action: 'board.box', name: n }); setBusy(false); if (r.ok) setD(r.data); };
+  const tw = (iso: string) => new Date(iso).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+  const rows = (d?.rows ?? []).filter((r) => (only === 'in' ? r.at : only === 'out' ? !r.at : true));
+  const csv = () => {
+    if (!d) return;
+    const head = ['樓層', '座位', '持票人', '買方', '電話', 'Email', '訂單', '方案', '入場時間', '驗票口'];
+    const q = (v: string) => `"${v.replace(/"/g, '""')}"`;
+    const body = d.rows.map((r) => [r.floor, r.seat, r.holder, r.buyer, r.phone, r.email, r.orderNo, r.plan, r.at ? tw(r.at) : '', r.gate].map(q).join(','));
+    const blob = new Blob(['\ufeff' + [head.join(','), ...body].join('\n')], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `看板明細-${d.name}.csv`; a.click();
+  };
+  return (
+    <div className="card">
+      <h2>看板明細（每一框的買方與驗票）</h2>
+      <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+        {boxes.map((b) => <button key={b.name} className={`btn small${name === b.name ? ' pri' : ''}`} disabled={busy} onClick={() => open(b.name)}>{b.name} {b.done}/{b.total}</button>)}
+      </div>
+      {d && (
+        <div style={{ marginTop: 10 }}>
+          <div className="row" style={{ gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+            <b>{d.name}</b><span className="small muted">{d.rows.length} 席・已入場 {d.rows.filter((r) => r.at).length}</span>
+            <select value={only} onChange={(e) => setOnly(e.target.value as '' | 'in' | 'out')} aria-label="篩選"><option value="">全部</option><option value="in">已入場</option><option value="out">未入場</option></select>
+            <button className="btn small" onClick={csv}>下載 CSV</button>
+          </div>
+          {d.era && <p className="small muted">年代：{d.era.done}/{d.era.total}（年代 QR 沒有座位與買方，只有總數）</p>}
+          {rows.length > 0 && (
+            <div style={{ maxHeight: 480, overflow: 'auto', marginTop: 6 }}>
+              <table className="tbl" style={{ width: '100%' }}>
+                <thead><tr><th>座位</th><th>持票人</th><th>買方・電話</th><th>訂單・方案</th><th>入場</th></tr></thead>
+                <tbody>{rows.map((r, i) => (
+                  <tr key={i}><td>{r.floor} {r.seat}</td><td>{r.holder}</td><td>{r.buyer}<br /><span className="small muted">{r.phone}</span></td>
+                    <td className="small">{r.orderNo}<br /><span className="muted">{r.plan}</span></td>
+                    <td className="small">{r.at ? <>{tw(r.at)}<br /><span className="muted">{r.gate}</span></> : <span className="muted">未入場</span>}</td></tr>
+                ))}</tbody>
+              </table>
+            </div>
+          )}
+          {d.manual.length > 0 && <p className="small" style={{ marginTop: 6 }}>補登驗票：{d.manual.map((m) => `${m.n} 張${m.floor ? `（${m.floor}）` : ''}${m.by ? ` 收票人 ${m.by}` : ''}${m.note ? ` ${m.note}` : ''}`).join('；')}</p>}
+        </div>
+      )}
     </div>
   );
 }

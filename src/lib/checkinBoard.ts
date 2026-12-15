@@ -264,3 +264,47 @@ export async function allVipRow(db: Db, seatIds: string[]) {
   const rows = await db.select({ type: t.venueSeat.seatType }).from(t.venueSeat).where(inArray(t.venueSeat.id, seatIds));
   return rows.length === seatIds.length && rows.every((r) => r.type === 'vip');
 }
+
+/**
+ * 12-16：看板某一框的明細（後台）：每一席的座位、持票人、買方、電話、訂單、方案、入場時間與驗票口；
+ * 三樓揪團贈席列群主；補登驗票列張數；年代只有總數（QR 沒有座位）。
+ */
+export async function boxDetail(db: Db, name: string) {
+  const { ev, src, seatKey } = await sources(db);
+  const cfg = await getBoxCfg(db);
+  const keys = new Set(src.filter((s) => (cfg.assign[s.key] || defaultBox(s.key, s.label)) === name).map((s) => s.key));
+  const labelOf = new Map(src.map((s) => [s.key, s.label]));
+  const pairs = [...seatKey.entries()].filter(([, k]) => keys.has(k)).map(([p, k]) => { const [o, s] = p.split('|'); return { orderId: +o, seatId: s, key: k }; });
+  const oids = [...new Set(pairs.map((p) => p.orderId))];
+  const orders = oids.length ? await db.select({ id: t.orders.id, no: t.orders.orderNo, name: t.orders.buyerName, phone: t.orders.buyerPhone, email: t.orders.buyerEmail })
+    .from(t.orders).where(inArray(t.orders.id, oids)) : [];
+  const os = oids.length ? await db.select({ orderId: t.orderSeat.orderId, seatId: t.orderSeat.seatId, holder: t.orderSeat.holderName, row: t.venueSeat.rowNo, seat: t.venueSeat.seatNo, type: t.venueSeat.seatType, floor: t.venueSeat.floor })
+    .from(t.orderSeat).innerJoin(t.venueSeat, eq(t.venueSeat.id, t.orderSeat.seatId)).where(inArray(t.orderSeat.orderId, oids)) : [];
+  const ck = await db.select({ orderId: t.checkin.orderId, seatId: t.checkin.seatId, serial: t.checkin.serial, at: t.checkin.at, gateId: t.checkin.gateId }).from(t.checkin).where(eq(t.checkin.eventId, ev.id));
+  const gates = await db.select({ id: t.gate.id, name: t.gate.name }).from(t.gate).where(eq(t.gate.eventId, ev.id));
+  const gname = (id: number | null) => (id ? gates.find((g) => g.id === id)?.name ?? '' : '後台');
+  const rows = pairs.map((p) => {
+    const o = orders.find((x) => x.id === p.orderId);
+    const s = os.find((x) => x.orderId === p.orderId && x.seatId === p.seatId);
+    const c = ck.find((x) => x.orderId === p.orderId && x.seatId === p.seatId);
+    return {
+      floor: s?.floor ?? '', seat: s ? `${s.row ?? ''} 排 ${s.seat} 號` : p.seatId, row: s?.row ?? 0, no: +(s?.seat ?? 0),
+      holder: s?.holder ?? '', buyer: o?.name ?? '', phone: o?.phone ?? '', email: o?.email ?? '', orderNo: o?.no ?? '', plan: labelOf.get(p.key) ?? '',
+      at: c?.at.toISOString() ?? null, gate: c ? gname(c.gateId) : '',
+    };
+  }).sort((a, b) => a.floor.localeCompare(b.floor) || a.row - b.row || a.no - b.no);
+  // 三樓揪團贈席
+  if (keys.has('gift3f') || keys.has('gift3fp')) {
+    for (const g of await giftCheckRows(db, ev.id)) {
+      const k = g.serial ? 'gift3f' : 'gift3fp';
+      if (!keys.has(k)) continue;
+      const c = ck.find((x) => x.serial === (g.serial || giftPaperSerial(g.no)));
+      rows.push({ floor: '3F', seat: g.label, row: 0, no: 0, holder: g.holderName, buyer: `群主 ${g.headName}`, phone: g.headPhone, email: '', orderNo: g.group,
+        plan: g.serial ? '揪團贈席（QR）' : '揪團贈席（紙本）', at: c?.at.toISOString() ?? null, gate: c ? gname(c.gateId) : '' });
+    }
+  }
+  const m = await import('./eraManual');
+  const manual = (await m.listEraManual(db)).filter((x) => (m.kindOf(x) === 'era' ? keys.has('era') : keys.has(`manual:${m.boxOf(x.box, x.floor)}`)));
+  const era = keys.has('era') ? src.find((s) => s.key === 'era') : undefined;
+  return { name, rows, manual, era: era ? { total: era.total, done: era.done } : null };
+}
