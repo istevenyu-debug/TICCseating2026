@@ -125,7 +125,7 @@ export async function undoSeatmap(db: Db, actor: string) {
  * 姓名：有訂單看訂單座位的持票人；3F 揪團贈席看入座者（預設負責人）。
  */
 export type SeatClass = 'sold' | 'pending' | 'gear' | 'noname' | 'unsold';
-export async function classifySeats(db: Db, eventId: number, floor: '2M' | '3F') {
+export async function classifySeats(db: Db, eventId: number, floor: '2M' | '3F' | '4F' | '5F') {
   const rows = await db.select({
     id: t.eventSeat.seatId, status: t.eventSeat.status, orderId: t.eventSeat.orderId, seatType: t.venueSeat.seatType, block: t.venueSeat.block,
     code: t.seatUsage.code, uname: t.seatUsage.name, holder: t.orderSeat.holderName, vip: t.orders.vip,
@@ -249,6 +249,8 @@ export async function salesOverview(db: Db, now = new Date()) {
   const m2 = (await classifySeats(db, ev.id, '2M')).filter((s) => s.seatType !== 'vip' || ev.vipInstalled);
   const m2Vip = m2.filter((x) => x.vip && x.cls === 'sold').length, m2VipBlank = m2.filter((x) => x.vip && x.cls === 'noname').length;
   const sideSeats = (await classifySeats(db, ev.id, '3F')).filter((x) => x.block === 'L2' || x.block === 'R2'); // 兩側斜區 214 席
+  // 12-15：4F／5F 我們現金補劃的（含公益）：只算有劃的
+  const up = { '4F': (await classifySeats(db, ev.id, '4F')).filter((x) => x.cls !== 'unsold'), '5F': (await classifySeats(db, ev.id, '5F')).filter((x) => x.cls !== 'unsold') };
   const sideGift = sideSeats.filter((x) => x.code === 'join-gift' && x.cls === 'sold').length;
   const sideVol = sideSeats.filter((x) => x.code === 'join-vol');
   const sideVolNamed = sideVol.filter((x) => x.cls === 'sold' && !x.vip).length; // 志工本人（VIP／公益坐在志工席的另外算）
@@ -285,8 +287,12 @@ export async function salesOverview(db: Db, now = new Date()) {
     { key: '3F側', label: '3F 兩側（左2／右2）', by: '我們', total: sideSeats.length, sold: named(sideSeats), left: sideSeats.length - named(sideSeats) - cnt(sideSeats, 'pending'), refunded: 0, prices: [] as { price: number; n: number }[],
       note: notes(sideSeats, [sideGift ? `贈席已填名 ${sideGift}` : '', sideVip ? `VIP／公益／網紅已填名 ${sideVip}` : '', sideVipBlank ? `VIP／公益／網紅未填名 ${sideVipBlank}` : '',
         sideVol.length ? `志工席位置 ${sideVol.length} 席（志工已填名 ${sideVolNamed}）` : '']) },
-    mapRow(eraRow('4F', '4F（28–41 排）')),
-    mapRow(eraRow('5F', '5F（42–55 排）')),
+    ...(['4F', '5F'] as const).map((f) => {
+      const r = eraRow(f, `${f}（${f === '4F' ? '28–41' : '42–55'} 排）`);
+      const ours = up[f].length;
+      return { ...r, by: ours ? '年代＋我們' : r.by, sold: r.sold + ours, left: r.total === null ? null : Math.max(0, r.total - r.sold - ours), ours,
+        note: ours ? `年代 ${r.sold}、我們現金補劃 ${ours}` : '' };
+    }),
     ...(byKey.has('包廂') ? [{ ...eraRow('包廂', '包廂（B1–B35）'), note: '' }] : []), // 包廂不賣：名單裡有包廂票才顯示
     ...[...byKey.keys()].filter((k) => !['3F', '4F', '5F', '包廂'].includes(k)).map((k) => /輪椅/.test(k)
       // 輪椅席（12-07）：年代名單沒有樓層、排號；總席數就用賣出張數（不另算尚可售），也算應入場
@@ -301,7 +307,7 @@ export async function salesOverview(db: Db, now = new Date()) {
 
   const recon = await reconcile(db, ev, { m2, sideSeats, tkAll, hall, expected, eraSoldIds: await eraSoldSet(db, ev.id) });
 
-  const detail = await breakdown(db, ev.id, [...m2.map((x) => ({ ...x, area: '2M' })), ...sideSeats.map((x) => ({ ...x, area: '3F 兩側' }))], tkAll);
+  const detail = await breakdown(db, ev.id, [...m2.map((x) => ({ ...x, area: '2M' })), ...sideSeats.map((x) => ({ ...x, area: '3F 兩側' })), ...up['4F'].map((x) => ({ ...x, area: '4F' })), ...up['5F'].map((x) => ({ ...x, area: '5F' }))], tkAll);
 
   return { now: now.toISOString(), expected, recon, detail, twoM: { ...twoM, plans, vipSeats }, era, silver, daily, caps, hall, hallSum,
     seatmaps: maps.slice(0, 10).map((m, i) => ({ ...m, thumb: i === 0 ? m.thumb : undefined })),
@@ -377,8 +383,8 @@ async function reconcile(db: Db, ev: typeof t.event.$inferSelect, d: {
   for (const f of ['4F', '5F'] as const) {
     const h = hallOf(f) as { sold: number; note?: string } | undefined;
     const e = sold.filter((x) => eraFloorOf(x.floor) === f).length;
-    const diff = (h?.sold ?? 0) - e;
-    rows.push({ area: `年代 ${f}`, sold: h?.sold ?? 0, expected: e, items: diff === 0 ? [] : [{ why: '已售和應入場都用年代售出明細，不應該不同，請截圖給我查', n: Math.abs(diff), list: [] }] });
+    const diff = (h?.sold ?? 0) - ((h as { ours?: number } | undefined)?.ours ?? 0) - e;
+    rows.push({ area: `年代 ${f}`, sold: (h?.sold ?? 0) - ((h as { ours?: number } | undefined)?.ours ?? 0), expected: e, items: diff === 0 ? [] : [{ why: '已售和應入場都用年代售出明細，不應該不同，請截圖給我查', n: Math.abs(diff), list: [] }] });
   }
   const wc = sold.filter((x) => /輪椅/.test(x.floor));
   if (wc.length) rows.push({ area: '年代 輪椅席', sold: wc.length, expected: wc.length, items: [] });

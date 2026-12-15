@@ -123,7 +123,7 @@ const action = z.discriminatedUnion('action', [
   z.object({ action: z.literal('cash.cancel'), orderId: z.number().int().positive(), reason: z.string().max(100) }),
   z.object({ action: z.literal('cash.resend'), orderId: z.number().int().positive(), to: z.string().max(120) }),
   z.object({ action: z.literal('cash.sale'), seatIds: z.array(z.string().max(40)).min(1).max(60), name: z.string().max(60), phone: z.string().max(20).optional(), email: z.string().max(120).optional(),
-    amount: z.number().int(), receiver: z.string().max(40), memo: z.string().max(200).optional(), mailTo: z.string().max(120), cat: z.string().max(10).optional(),
+    amount: z.number().int(), receiver: z.string().max(40), memo: z.string().max(200).optional(), mailTo: z.string().max(120).optional(), cat: z.string().max(10).optional(),
     inv: z.object({ type: z.enum(['none', 'member', 'mobile', 'cert', 'donate', 'company']), code: z.string().max(20).optional(), title: z.string().max(60).optional(), email: z.string().max(120).optional(), later: z.boolean().optional() }) }),
   z.object({ action: z.literal('vipcard.set'), name: z.string().max(60), email: z.string().trim().max(120), kind: z.enum(['vip', 'charity', 'influencer', 'paid']).optional() }),
   z.object({ action: z.literal('vipcard.do'), what: z.enum(['off', 'on', 'renew']), kind: z.enum(['vip', 'charity', 'influencer', 'paid']).optional() }),

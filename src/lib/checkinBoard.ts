@@ -96,7 +96,9 @@ async function sources(db: Db) {
       const cn = combos.find((c) => c.id === s.comboId)?.name || `方案 ${s.comboId}`;
       const zn = zones.find((z) => z.id === s.zoneId)?.name || '';
       // 現金購票不另外標：依樓層算「2M 單賣」「3F 單賣」（12-01 使用者）
-      if (/現金購票/.test(cn)) { key = `single:${s.floor}`; label = `${s.floor} 單賣`; }
+      // 12-15：現金購票類別「公益」算進公益（4F 公益 3 席）
+      if (/現金購票/.test(cn) && s.cat === '公益') { key = 'vip:公益'; label = '公益'; }
+      else if (/現金購票/.test(cn)) { key = `single:${s.floor}`; label = `${s.floor} 單賣`; }
       else { key = `cz:${s.comboId}:${s.zoneId ?? 0}`; label = zn ? `${cn}・${zn}` : cn; }
     }
     add(key, label, 1);

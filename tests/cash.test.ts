@@ -43,10 +43,9 @@ describe('現金購票（12-01）', () => {
     expect([o.status, o.vip, o.amount]).toEqual(['paid', false, 6000]);
     const seats = await db.select().from(t.orderSeat).where(eq(t.orderSeat.orderId, o.id));
     expect(seats.reduce((a, s) => a + s.unitPrice, 0)).toBe(6000);
-    const [n] = await db.select().from(t.notification).where(eq(t.notification.orderId, o.id));
-    expect([n.recipient, n.template]).toEqual(['me@example.com', 'order_confirmed']);
-    expect(n.content).toContain('收款人 秘書長');
-    const { html } = await ticketMail(db, o.id, n.content);
+    // 12-15：QR 一律不寄
+    expect(await db.select().from(t.notification).where(eq(t.notification.orderId, o.id))).toEqual([]);
+    const { html } = await ticketMail(db, o.id, '【萬變中】王小明 您好');
     expect(html).toContain('序號');
     // 已有人的不能再劃
     expect(await msg(cashSale(db, '網管', { ...base, seatIds: ['5-1'] }))).toContain('不能劃');
@@ -110,8 +109,8 @@ describe('現金購票（12-01）', () => {
     expect(await msg(cashResend(db, '網管', r.orderId, 'bad'))).toContain('格式');
     await cashResend(db, '網管', r.orderId, 'Buyer@X.com');
     const ns = await db.select().from(t.notification).where(eq(t.notification.orderId, r.orderId));
-    expect(ns.map((n) => n.recipient)).toEqual(['me@example.com', 'buyer@x.com']);
-    const { html } = await ticketMail(db, r.orderId, ns[1].content);
+    expect(ns.map((n) => n.recipient)).toEqual(['buyer@x.com']);
+    const { html } = await ticketMail(db, r.orderId, ns[0].content);
     expect(html).toContain('序號');
     const [inv] = await db.select().from(t.invoice).where(eq(t.invoice.preorderId, r.preorderId));
     expect(inv.status).toBe('pending');
@@ -189,3 +188,27 @@ async function uploadEraT() {
   const tk = (i: number, price: number) => ({ ticketNo: `T${i}`, orderNo: `O${i}`, floor: '4樓', row: '30', seat: String(i), price, status: 'sold' as const, soldAt: null });
   await uploadEra(db, '網管', [{ orderNo: 'O1', qty: 1, status: 'sold' }], new Date(), '', [tk(1, 2000), tk(2, 2000), tk(3, 1500), tk(4, 0)]);
 }
+
+
+describe('現金購票 4F／5F（12-15）', () => {
+  it('可劃 4F／5F；年代已賣出的不能劃；類別公益算進銷售總表 4F 公益、看板公益框', async () => {
+    await db.insert(t.joinEraTicket).values({ eventId: (await db.select().from(t.event))[0].id, ticketNo: 'E1', orderNo: 'ER1', floor: '4樓', rowNo: '41排', seatNo: '2號', status: 'sold' });
+    const m = await cashSeatMap(db);
+    expect(m.seats.filter((s) => s.floor === '4F').length).toBe(748);
+    expect(m.seats.filter((s) => s.floor === '5F').length).toBe(686);
+    expect(m.seats.find((s) => s.id === '41-2')!.status).toBe('sold');
+    expect(m.seats.find((s) => s.id === '41-4')!.status).toBe('free');
+    expect(await msg(cashSale(db, '網管', { ...base, seatIds: ['41-2'] }))).toContain('不能劃');
+    const r = await cashSale(db, '網管', { name: '公益單位', amount: 0, receiver: '秘書長', inv: { type: 'none' }, cat: '公益', seatIds: ['30-1', '30-2', '30-3'] });
+    expect(r.n).toBe(3);
+    expect(await db.select().from(t.notification).where(eq(t.notification.orderId, r.orderId))).toEqual([]);
+    const s = (await salesOverview(db))!;
+    expect(s.hall.find((h) => h.key === '4F')).toMatchObject({ sold: 4 }); // 年代 1＋我們 3
+    const f4 = s.detail.byArea.find((a) => a.area === '4F')!;
+    expect(f4.rows.find((x) => x.cat === '公益')?.n).toBe(3);
+    expect((await boardData(db)).boxes.find((b) => b.name === '公益')?.total).toBe(3);
+    // 5F 一般現金
+    await cashSale(db, '網管', { ...base, seatIds: ['45-12'] });
+    expect((await salesOverview(db))!.hall.find((h) => h.key === '5F')!.sold).toBe(1);
+  });
+});

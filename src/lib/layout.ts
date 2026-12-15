@@ -101,8 +101,8 @@ export function buildSeats(): SeatDef[] {
  *   y = 排號 − 12（第 13 排 = 1）
  * 輪椅席 H1–H10 在第 11、14 排之間，已包含在 2M 的 16 席輪椅席裡，保留不開放，這裡不另建。
  */
-export type Floor = '2M' | '3F';
-export const FLOOR_NAME: Record<Floor, string> = { '2M': '2M（第 1–12 排）', '3F': '三樓（第 13–27 排）' };
+export type Floor = '2M' | '3F' | '4F' | '5F'; // 4F／5F：12-15 現金補劃用
+export const FLOOR_NAME: Record<Floor, string> = { '2M': '2M（第 1–12 排）', '3F': '三樓（第 13–27 排）', '4F': '4F（第 28–41 排）', '5F': '5F（第 42–55 排）' };
 export const FLOOR3_FIRST_ROW = 13;
 export const FLOOR3_LAST_ROW = 27;
 export const floorOfRow = (rowNo: number | null): Floor => ((rowNo ?? 0) >= FLOOR3_FIRST_ROW ? '3F' : '2M');
@@ -138,11 +138,16 @@ export function rowLabels(floor: Floor, vipInstalled: boolean) {
     for (let r = FLOOR3_FIRST_ROW; r <= FLOOR3_LAST_ROW; r++) rows.push({ y: r - 12, label: String(r) });
     return rows;
   }
+  if (floor === '4F' || floor === '5F') {
+    const [a, b] = floor === '4F' ? [28, 41] : [42, 55];
+    for (let r = a; r <= b; r++) rows.push({ y: r - (a - 1), label: String(r) });
+    return rows;
+  }
   if (vipInstalled) rows.push({ y: 1, label: 'VIP' });
   for (let r = 1; r <= 12; r++) rows.push({ y: r + 1, label: String(r) });
   return rows;
 }
-export const rowLabelCols = (floor: Floor): readonly number[] => (floor === '3F' ? GRID3.rowLabelCols : GRID.rowLabelCols);
+export const rowLabelCols = (floor: Floor): readonly number[] => (floor === '3F' ? GRID3.rowLabelCols : floor === '4F' || floor === '5F' ? [13, 50] : GRID.rowLabelCols);
 
 export function seatLabel(s: { rowNo: number | null; seatNo: string; seatType: string }): string {
   if (s.seatType === 'wheelchair') return `輪椅席 ${s.seatNo}`;

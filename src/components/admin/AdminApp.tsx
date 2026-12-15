@@ -3646,14 +3646,14 @@ function Vips() {
   );
 }
 
-/* ---------- 現金購票（12-01）：後台直接劃位、收現金；QR 寄給自己 ---------- */
+/* ---------- 現金購票（12-01）：後台直接劃位、收現金；12-15 起不寄 QR、可劃 4F／5F ---------- */
 type CashMap = { free: number; zones: { id: number; name: string; color: string; gift: boolean }[]; seats: { id: string; floor: string; label: string; status: string; zoneId: number }[] };
 type CashRow = { orderId: number; no: string; name: string; cat: string; amount: number; receiver: string; by: string; at: string; seats: string[]; status: string; invoice: string; note: string };
 function CashSale() {
   const { st, act, setMsg } = useAdmin();
   const [open, setOpen] = useState(false);
   const [map, setMap] = useState<CashMap | null>(null);
-  const [floor, setFloor] = useState<'2M' | '3F'>('2M');
+  const [floor, setFloor] = useState<'2M' | '3F' | '4F' | '5F'>('2M');
   const [pick, setPick] = useState<string[]>([]);
   const [f, setF] = useState({ name: '', phone: '', email: '', amount: '', receiver: '', memo: '', mailTo: '', inv: 'none', code: '', title: '', invEmail: '', later: false, cat: '' });
   const [list, setList] = useState<CashRow[] | null>(null);
@@ -3680,7 +3680,7 @@ function CashSale() {
   };
   const toggle = (id: string) => { setSure(false); setPick((p) => p.includes(id) ? p.filter((x) => x !== id) : p.length >= 60 ? p : [...p, id]); };
   const amount = parseInt(f.amount.replace(/[,\s]/g, ''), 10);
-  const ready = pick.length > 0 && f.name.trim() && Number.isFinite(amount) && amount >= 0 && f.receiver.trim() && f.mailTo.trim() && (f.inv === 'none' || f.inv === 'member' ? true : f.code.trim()) && (f.inv !== 'company' || f.title.trim());
+  const ready = pick.length > 0 && f.name.trim() && Number.isFinite(amount) && amount >= 0 && f.receiver.trim() && (f.inv === 'none' || f.inv === 'member' ? true : f.code.trim()) && (f.inv !== 'company' || f.title.trim());
   const label = (id: string) => map?.seats.find((s) => s.id === id)?.label ?? id;
   async function submit() {
     if (!sure) { setSure(true); return; }
@@ -3694,7 +3694,7 @@ function CashSale() {
     try { localStorage.setItem('cash:mailTo', f.mailTo.trim()); localStorage.setItem('cash:receiver', f.receiver.trim()); } catch { /* 略過 */ }
     const iv = r.data.invoice;
     setPrintId(r.data.orderId);
-    setDone(`已完成 ${r.data.orderNo}：${r.data.seats}（${r.data.n} 席，NT$${amount.toLocaleString('en-US')}）。QR 已寄到 ${r.data.to}。${!iv ? '不開發票。' : iv.status === 'issued' ? `發票 ${iv.invoiceNo} 已開立。` : iv.status === 'pending' ? '發票待開（照電子發票設定，由會計開立）。' : iv.status === 'off' ? '電子發票沒有啟用，沒有開。' : `發票開立失敗：${iv.error ?? ''}（可到發票清單重開）`}`);
+    setDone(`已完成 ${r.data.orderNo}：${r.data.seats}（${r.data.n} 席，NT$${amount.toLocaleString('en-US')}）。不寄 QR（要給 QR 用「查 QR」）。${!iv ? '不開發票。' : iv.status === 'issued' ? `發票 ${iv.invoiceNo} 已開立。` : iv.status === 'pending' ? '發票待開（照電子發票設定，由會計開立）。' : iv.status === 'off' ? '電子發票沒有啟用，沒有開。' : `發票開立失敗：${iv.error ?? ''}（可到發票清單重開）`}`);
     setMsg({ kind: 'ok', text: `現金購票完成 ${r.data.orderNo}` });
     setPick([]); setF((x) => ({ ...x, name: '', phone: '', email: '', amount: '', memo: '', inv: 'none', code: '', title: '', invEmail: '', later: false, cat: '' }));
     await refresh(); await act({ action: 'cash.list' }); // 順便重新載入後台（座位圖、銷售總表）
@@ -3702,10 +3702,10 @@ function CashSale() {
   return (
     <div className="card">
       <h2>現金購票</h2>
-      <p className="small muted" style={{ marginTop: 0 }}>後台直接劃位、收現金：2 樓第 1–12 排、三樓兩側的空位。金額自己填、要寫誰收的錢；發票可選；QR 寄給您（不寄給買方）。</p>
+      <p className="small muted" style={{ marginTop: 0 }}>後台直接劃位、收現金：2 樓第 1–12 排、三樓兩側、4F、5F 的空位（4F／5F 年代已賣出的不能劃）。金額自己填、要寫誰收的錢；發票可選；不寄 QR（要給 QR 用「查 QR」）。類別可選公益。</p>
       {!open ? <button className="btn pri" onClick={async () => { setOpen(true); await refresh(); }}>開始現金購票</button> : <>
         <div className="row" style={{ gap: 6, marginBottom: 6 }}>
-          {(['2M', '3F'] as const).map((x) => <button key={x} className={`btn small${floor === x ? ' pri' : ''}`} onClick={() => setFloor(x)}>{x === '2M' ? '2 樓（1–12 排）' : '三樓兩側'}</button>)}
+          {(['2M', '3F', '4F', '5F'] as const).map((x) => <button key={x} className={`btn small${floor === x ? ' pri' : ''}`} onClick={() => setFloor(x)}>{x === '2M' ? '2 樓（1–12 排）' : x === '3F' ? '三樓兩側' : x === '4F' ? '4F（28–41 排）' : '5F（42–55 排）'}</button>)}
           <span className="small muted">可劃 {map?.free ?? '…'} 席；有顏色的才能點</span>
         </div>
         {map && <div style={{ maxHeight: 420, overflow: 'auto', border: '1px solid #e3e7ef', borderRadius: 8 }}>
@@ -3719,7 +3719,7 @@ function CashSale() {
           <label className="f">買方 Email（選填）<input type="email" value={f.email} maxLength={120} onChange={(e) => setF({ ...f, email: e.target.value })} /></label>
           <label className="f">收到金額 NT$<input inputMode="numeric" value={f.amount} onChange={(e) => { setSure(false); setF({ ...f, amount: e.target.value }); }} placeholder="例：3000" /></label>
           <label className="f">類別（銷售總表分類）<select value={f.cat} onChange={(e) => { setSure(false); setF({ ...f, cat: e.target.value }); }}>
-            <option value="">一般買方</option><option value="網紅">網紅</option><option value="記者">記者</option>
+            <option value="">一般買方</option><option value="網紅">網紅</option><option value="記者">記者</option><option value="公益">公益</option>
           </select></label>
           <label className="f">收款人（誰收的現金）<input value={f.receiver} maxLength={40} onChange={(e) => { setSure(false); setF({ ...f, receiver: e.target.value }); }} /></label>
           <label className="f">備註（選填）<input value={f.memo} maxLength={200} onChange={(e) => setF({ ...f, memo: e.target.value })} /></label>
@@ -3731,9 +3731,8 @@ function CashSale() {
           {f.inv !== 'none' && f.inv !== 'member' && <label className="f">{({ mobile: '手機條碼（例 /ABC1234）', cert: '自然人憑證號碼', donate: '愛心碼', company: '統一編號（8 碼）' } as Record<string, string>)[f.inv]}<input value={f.code} maxLength={20} onChange={(e) => setF({ ...f, code: e.target.value })} /></label>}
           {f.inv !== 'none' && <label className="switch small" style={{ alignSelf: 'end' }}><input type="checkbox" checked={f.later} onChange={(e) => { setSure(false); setF({ ...f, later: e.target.checked }); }} />暫時不開（先放在發票清單「待開」，之後再開）</label>}
           {f.inv === 'company' && <label className="f">公司抬頭<input value={f.title} maxLength={60} onChange={(e) => setF({ ...f, title: e.target.value })} /></label>}
-          <label className="f">QR 寄到（您的 Email）<input type="email" value={f.mailTo} maxLength={120} onChange={(e) => setF({ ...f, mailTo: e.target.value })} /></label>
         </div>
-        {sure && <div className="note small" style={{ marginTop: 8 }}>請核對：<b>{f.name}</b>・{pick.length} 席（{pick.map(label).join('、')}）・<b>NT${(amount || 0).toLocaleString('en-US')}</b>{f.cat ? `・${f.cat}` : ''}・收款人 <b>{f.receiver}</b>・發票 {f.inv === 'none' ? '不開' : `${INV_TYPES.find((x) => x.id === f.inv)?.name}${f.later ? '（暫時不開，放待開）' : ''}`}・QR 寄到 {f.mailTo}</div>}
+        {sure && <div className="note small" style={{ marginTop: 8 }}>請核對：<b>{f.name}</b>・{pick.length} 席（{pick.map(label).join('、')}）・<b>NT${(amount || 0).toLocaleString('en-US')}</b>{f.cat ? `・${f.cat}` : ''}・收款人 <b>{f.receiver}</b>・發票 {f.inv === 'none' ? '不開' : `${INV_TYPES.find((x) => x.id === f.inv)?.name}${f.later ? '（暫時不開，放待開）' : ''}`}</div>}
         <div className="row" style={{ gap: 6, marginTop: 8 }}>
           <button className="btn pri" disabled={busy || !ready} onClick={submit}>{sure ? '確定，完成現金購票' : '送出'}</button>
           <button className="btn" onClick={() => { setOpen(false); setPick([]); setSure(false); setErr(''); setDone(''); }}>收起</button>
@@ -3750,7 +3749,7 @@ function CashSale() {
               <div><b>{x.name}</b>　<span className="mono">{x.no}</span>　<b>NT${x.amount.toLocaleString('en-US')}</b>　{x.status === 'paid' ? `發票 ${x.invoice}` : <span className="err-text">已刪除</span>}
                 {x.status === 'paid' && <select className="small" style={{ marginLeft: 6 }} value={x.cat} disabled={busy} title="銷售總表分類"
                   onChange={async (e) => { setErr(''); const r = await post<{ orderNo: string; cat: string }>({ action: 'cash.cat', orderId: x.orderId, cat: e.target.value }); if (r.ok) { setMsg({ kind: 'ok', text: `${r.data.orderNo} 類別改成「${r.data.cat || '一般買方'}」` }); await refresh(); await act({ action: 'cash.list' }); } else setErr(r.message); }}>
-                  <option value="">一般買方</option><option value="網紅">網紅</option><option value="記者">記者</option>
+                  <option value="">一般買方</option><option value="網紅">網紅</option><option value="記者">記者</option><option value="公益">公益</option>
                 </select>}</div>
               <div className="muted">{x.seats.join('、')}・收款 {x.receiver}・{x.by} {new Date(x.at).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</div>
               {x.status === 'paid' && <div className="row" style={{ gap: 6, marginTop: 4 }}>

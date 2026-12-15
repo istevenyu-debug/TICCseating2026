@@ -3,9 +3,10 @@
  * - 範圍：2 樓第 1–12 排（不含 VIP 排）、三樓兩側（左2、右2）的空位；器材位、揪團贈席、年代售出不能劃。
  * - 金額自己填；要註明誰收的錢（收款人）。
  * - 電子發票可選：不開／Email（綠界會員載具）／手機條碼／公司統編。照「電子發票設定」即開或待會計開。
- * - QR 寄給操作的人（後台填的 Email），不寄給買方。
+ * - QR 寄給操作的人（後台填的 Email），不寄給買方。12-15 使用者：QR 一律不寄；4F／5F 也能劃（年代已賣出的不能劃）；類別加公益。
  * 記帳：一般訂單（不是招待，status paid，金額照填），另建一張「訂單」（preorder，source=cash）給發票與會計對帳用。
  */
+import { ensureUpper, eraTakenIds } from './upperFloors';
 import { randomInt } from 'node:crypto';
 import { and, eq, inArray } from 'drizzle-orm';
 import type { Db } from '@/db/client';
@@ -38,30 +39,35 @@ async function cashCombo(tx: Tx, eventId: number) {
 
 type Row = { id: string; floor: string; block: string; rowNo: number | null; seatType: string; status: string; orderId: number | null; usage: string; usageName: string };
 /** 可以賣的範圍（不管有沒有人） */
-const inRange = (s: Row) => s.floor === '2M' ? s.seatType !== 'vip' && s.rowNo != null && s.rowNo >= 1 && s.rowNo <= ROWS : s.floor === '3F' && ['L2', 'R2'].includes(s.block);
-/** 現在可以劃 */
-const canTake = (s: Row) => s.status === 'free' && inRange(s) && !isGearUsage({ code: s.usage, name: s.usageName }) && !['join-gift', 'era-sold'].includes(s.usage);
+const inRange = (s: Row) => s.floor === '2M' ? s.seatType !== 'vip' && s.rowNo != null && s.rowNo >= 1 && s.rowNo <= ROWS
+  : s.floor === '3F' ? ['L2', 'R2'].includes(s.block) : s.floor === '4F' || s.floor === '5F'; // 12-15：4F／5F 現金補劃
+/** 現在可以劃（4F／5F：年代售出名單上的不能劃） */
+const canTake = (s: Row, era: Set<string> = new Set()) => s.status === 'free' && inRange(s) && !isGearUsage({ code: s.usage, name: s.usageName }) && !['join-gift', 'era-sold'].includes(s.usage)
+  && !((s.floor === '4F' || s.floor === '5F') && era.has(s.id));
 
 async function rowsOf(db: Db | Tx, eventId: number) {
   return db.select({
     id: t.venueSeat.id, x: t.venueSeat.x, y: t.venueSeat.y, rowNo: t.venueSeat.rowNo, code: t.venueSeat.code, seatNo: t.venueSeat.seatNo, seatType: t.venueSeat.seatType,
     floor: t.venueSeat.floor, block: t.venueSeat.block, zoneId: t.eventSeat.zoneId, status: t.eventSeat.status, orderId: t.eventSeat.orderId, usage: t.seatUsage.code, usageName: t.seatUsage.name,
   }).from(t.eventSeat).innerJoin(t.venueSeat, eq(t.venueSeat.id, t.eventSeat.seatId)).innerJoin(t.seatUsage, eq(t.seatUsage.id, t.eventSeat.usageId))
-    .where(and(eq(t.eventSeat.eventId, eventId), inArray(t.venueSeat.floor, ['2M', '3F'])));
+    .where(and(eq(t.eventSeat.eventId, eventId), inArray(t.venueSeat.floor, ['2M', '3F', '4F', '5F'])));
 }
 
 /** 座位圖（2 樓 1–12 排、三樓兩側）：可以劃的有票種顏色，已有人的灰色，其他不上色 */
 export async function cashSeatMap(db: Db) {
   const ev = await ev0(db);
+  await ensureUpper(db);
+  const era = await eraTakenIds(db, ev.id);
+  const take = (s: Row) => canTake(s, era);
   const rows = await rowsOf(db, ev.id);
   const zones = await db.select().from(t.priceZone).where(eq(t.priceZone.eventId, ev.id));
   return {
-    free: rows.filter(canTake).length,
+    free: rows.filter(take).length,
     zones: zones.map((z) => ({ id: z.id, name: z.name, color: z.color, gift: z.price === 0 })),
     seats: rows.map((s) => ({
       id: s.id, x: s.x, y: s.y, no: s.seatNo, type: s.seatType, code: s.code, label: seatLabel(s), bundle: null as string | null, floor: s.floor,
-      zoneId: canTake(s) ? s.zoneId : inRange(s) && s.status !== 'free' ? s.zoneId : -1,
-      status: (canTake(s) ? 'free' : s.status !== 'free' ? 'sold' : 'blocked') as ViewSeatStatus,
+      zoneId: take(s) ? s.zoneId : inRange(s) && s.status !== 'free' ? s.zoneId : -1,
+      status: (take(s) ? 'free' : s.status !== 'free' || era.has(s.id) ? 'sold' : 'blocked') as ViewSeatStatus,
     })),
   };
 }
@@ -69,26 +75,26 @@ export async function cashSeatMap(db: Db) {
 export type CashInput = {
   seatIds: string[]; name: string; phone?: string; email?: string; amount: number; receiver: string; memo?: string;
   inv: { type: 'none' | InvType; code?: string; title?: string; email?: string; later?: boolean };
-  mailTo: string;
+  /** 12-15 使用者：QR 一律不寄；保留欄位相容舊畫面 */
+  mailTo?: string;
   /** 類別（12-08）：''＝一般買方、網紅、記者（銷售總表分類用；存在 orders.vipCat，vip 仍是 false） */
   cat?: string;
 };
-export const CASH_CATS = ['網紅', '記者'] as const;
-const cashCat = (c: string | undefined) => { const x = (c ?? '').trim(); if (x && !(CASH_CATS as readonly string[]).includes(x)) throw new BookingError('INVALID', '類別只能是一般、網紅、記者'); return x; };
+export const CASH_CATS = ['網紅', '記者', '公益'] as const; // 12-15：加公益（4F 公益 3 席）
+const cashCat = (c: string | undefined) => { const x = (c ?? '').trim(); if (x && !(CASH_CATS as readonly string[]).includes(x)) throw new BookingError('INVALID', '類別只能是一般、網紅、記者、公益'); return x; };
 
 /** 現金購票：劃位、記收款、（可選）開發票、QR 寄給操作的人 */
 export async function cashSale(db: Db, actor: string, v: CashInput) {
   const ev = await ev0(db);
   const name = v.name.trim().slice(0, 60);
   const receiver = v.receiver.trim().slice(0, 40);
-  const mailTo = v.mailTo.trim().toLowerCase();
+  const mailTo = (v.mailTo ?? '').trim().toLowerCase();
   const buyerEmail = (v.email ?? '').trim().toLowerCase();
   const ids = [...new Set(v.seatIds)];
   if (!ids.length) throw new BookingError('INVALID', '請在座位圖上選座位');
   if (!name) throw new BookingError('INVALID', '請填買方姓名');
   if (!Number.isInteger(v.amount) || v.amount < 0 || v.amount > 10_000_000) throw new BookingError('INVALID', '請填收到的金額（整數）');
   if (!receiver) throw new BookingError('INVALID', '請填收款人（誰收的現金）');
-  if (!EMAIL.test(mailTo)) throw new BookingError('INVALID', 'QR 要寄到的 Email 格式不對');
   if (buyerEmail && !EMAIL.test(buyerEmail)) throw new BookingError('INVALID', '買方 Email 格式不對');
   const cat = cashCat(v.cat);
   const invType = v.inv.type;
@@ -101,10 +107,12 @@ export async function cashSale(db: Db, actor: string, v: CashInput) {
     if (bad) throw new BookingError('INVALID', bad);
     if (invType === 'member' && !EMAIL.test(invEmail)) throw new BookingError('INVALID', '發票存 Email 載具：請填買方 Email');
   }
+  await ensureUpper(db);
+  const era = await eraTakenIds(db, ev.id);
   const rows = await rowsOf(db, ev.id);
   const pick = ids.map((id) => rows.find((r) => r.id === id));
-  if (pick.some((s) => !s || !inRange(s))) throw new BookingError('INVALID', `只能劃 2 樓第 1–${ROWS} 排、三樓兩側的座位`);
-  const bad = pick.filter((s) => !canTake(s!));
+  if (pick.some((s) => !s || !inRange(s))) throw new BookingError('INVALID', `只能劃 2 樓第 1–${ROWS} 排、三樓兩側、4F、5F 的座位`);
+  const bad = pick.filter((s) => !canTake(s!, era));
   if (bad.length) throw new BookingError('SEAT_TAKEN', `${bad.map((s) => seatLabel(s!)).join('、')} 不能劃（已有人或不開放），請重新選`, bad.map((s) => s!.id));
 
   const r = await db.transaction(async (tx) => {
@@ -141,10 +149,7 @@ export async function cashSale(db: Db, actor: string, v: CashInput) {
       confirmedAt: now, confirmedBy: actor, seenAt: now, paidOkAt: now, paidOkBy: `現金・${receiver}`, note, ...inv,
     }).returning();
     const seats = got.map((id) => seatLabel(rows.find((x) => x.id === id)!)).join('、');
-    await tx.insert(t.notification).values({
-      orderId: o0.id, linkId: lk.id, channel: 'email', template: 'order_confirmed', recipient: mailTo,
-      content: `【${ev.name}】${name} 您好，現金購票完成（${orderNo}，NT$${v.amount.toLocaleString('en-US')}，收款人 ${receiver}）。座位：${seats}。入場 QR code 附在本信，請轉交買方。`,
-    });
+    // 12-15 使用者：QR 一律不寄（要給 QR 用「查 QR」或「重寄 QR」）
     await tx.insert(t.auditLog).values({ actor, action: 'cash_sale', target: `order:${o0.id}`, detail: JSON.stringify({ orderNo, name, seats: got, amount: v.amount, receiver, memo: v.memo ?? '', inv: invType, mailTo }) });
     return { orderId: o0.id, orderNo, preorderId: po.id, seats, n: got.length };
   });
