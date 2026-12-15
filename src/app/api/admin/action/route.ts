@@ -113,6 +113,7 @@ const action = z.discriminatedUnion('action', [
   z.object({ action: z.literal('eraManual.list') }),
   z.object({ action: z.literal('eraManual.add'), n: z.number().int(), kind: z.enum(['era', 'own']).optional(), box: z.string().max(10).optional(), floor: z.string().max(4).optional(), by: z.string().max(40).optional(), note: z.string().max(200).optional() }),
   z.object({ action: z.literal('eraManual.del'), id: z.string().max(20) }),
+  z.object({ action: z.literal('eraManual.box'), id: z.string().max(20), box: z.string().max(10) }),
   z.object({ action: z.literal('autoStop.set'), on: z.boolean() }),
   z.object({ action: z.literal('reminder.save'), at: z.string().max(40).optional(), text: z.string().max(2000).optional(), scheduled: z.boolean().optional() }),
   z.object({ action: z.literal('reminder.test'), to: z.string().max(120) }),
@@ -363,6 +364,7 @@ export async function POST(req: Request) {
       case 'reminder.get': mustBeAdmin(); return reminderView(db);
       case 'eraManual.list': mustBeAdmin(); return (await import('@/lib/eraManual')).listEraManual(db);
       case 'eraManual.add': mustBeAdmin(); return (await import('@/lib/eraManual')).addEraManual(db, who, a);
+      case 'eraManual.box': mustBeAdmin(); return (await import('@/lib/eraManual')).setEraManualBox(db, who, a.id, a.box);
       case 'eraManual.del': mustBeAdmin(); return (await import('@/lib/eraManual')).delEraManual(db, who, a.id);
       case 'entry.report': mustBeAdmin(); return (await import('@/lib/checkinBoard')).entryReport(db);
       case 'autoStop.get': mustBeAdmin(); return { ...(await getAutoStop(db)), queued: await queuedCount(db) };

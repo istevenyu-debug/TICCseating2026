@@ -70,7 +70,7 @@ export function defaultBox(key: string, label: string): string {
   if (/感恩|買五送一/.test(plan)) return gift ? '感恩贈席' : '感恩';
   return '其他';
 }
-const ORDER = ['尊榮', '尊榮贈席', '感恩', '感恩贈席', '2M 單賣', '3F 單賣', '公益', '網紅', 'VIP', '3F 贈票', '年代'];
+const ORDER = ['尊榮', '尊榮贈席', '感恩', '感恩贈席', '2M 單賣', '3F 單賣', '4F 單賣', '5F 單賣', '公益', '網紅', 'VIP', '3F 贈票', '年代'];
 /** 沒有票也一直顯示的框 */
 const ALWAYS = new Set(['3F 贈票', '年代']);
 

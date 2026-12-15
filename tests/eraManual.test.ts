@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createPgliteDb } from '@/db/client';
 import { createEvent, seedVenue } from '@/db/seed';
-import { addEraManual, delEraManual, eraManualTotal } from '@/lib/eraManual';
+import { addEraManual, delEraManual, eraManualTotal, setEraManualBox } from '@/lib/eraManual';
 import { checkinSummary } from '@/lib/ticket';
 import { boardData, entryReport } from '@/lib/checkinBoard';
 
@@ -28,8 +28,12 @@ describe('年代紙本人工補登（12-14）', () => {
     const b = await boardData(db);
     expect(b.done).toBe(89);
     expect(b.gates).toContainEqual({ name: '補登驗票', n: 89 });
+    // 單賣（照樓層）：5F → 5F 單賣；改類別不用刪掉重補
+    const l2 = await addEraManual(db, '管理員', { n: 7, kind: 'own', box: '其他', floor: '5F' });
+    await setEraManualBox(db, '管理員', l2[l2.length - 1].id, '單賣');
+    expect((await boardData(db)).boxes.find((x) => x.name === '5F 單賣')?.done).toBe(7);
     await delEraManual(db, '管理員', l[0].id);
     expect((await eraManualTotal(db)).total).toBe(0);
-    expect((await eraManualTotal(db)).ownTotal).toBe(4);
+    expect((await eraManualTotal(db)).ownTotal).toBe(11);
   });
 });

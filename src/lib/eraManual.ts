@@ -15,7 +15,9 @@ const KEY = 'era.manual';
 export const MANUAL_FLOORS = ['', '2M', '3F', '4F', '5F'] as const;
 export type ManualKind = 'era' | 'own';
 export type EraManual = { id: string; n: number; floor: string; by: string; note: string; at: string; kind?: ManualKind; /** 自己賣：算進看板哪一框（公益、2M 單賣…；空白＝其他） */ box?: string };
-export const OWN_BOXES = ['尊榮', '尊榮贈席', '感恩', '感恩贈席', '2M 單賣', '3F 單賣', '公益', '網紅', 'VIP', '3F 贈票', '其他'] as const;
+export const OWN_BOXES = ['單賣', '尊榮', '尊榮贈席', '感恩', '感恩贈席', '2M 單賣', '3F 單賣', '4F 單賣', '5F 單賣', '公益', '網紅', 'VIP', '3F 贈票', '其他'] as const;
+/** 「單賣」＝照樓層算進「2M／3F／4F／5F 單賣」（12-15）；不分樓層的算其他 */
+export const boxOf = (box: string | undefined, floor: string) => (box === '單賣' ? (floor ? `${floor} 單賣` : '其他') : box || '其他');
 export const kindOf = (x: EraManual): ManualKind => (x.kind === 'own' ? 'own' : 'era');
 export const KIND_NAME: Record<ManualKind, string> = { era: '年代', own: '自己賣' };
 
@@ -34,7 +36,7 @@ export async function eraManualTotal(db: Db) {
   const ownBox: { box: string; floor: string; n: number }[] = [];
   for (const x of list) {
     const f = x.floor || '不分';
-    if (kindOf(x) === 'own') { own[f] = (own[f] ?? 0) + x.n; ownBox.push({ box: x.box || '其他', floor: f, n: x.n }); } else byFloor[f] = (byFloor[f] ?? 0) + x.n;
+    if (kindOf(x) === 'own') { own[f] = (own[f] ?? 0) + x.n; ownBox.push({ box: boxOf(x.box, x.floor), floor: f, n: x.n }); } else byFloor[f] = (byFloor[f] ?? 0) + x.n;
   }
   const sum = (k: ManualKind) => list.filter((x) => kindOf(x) === k).reduce((a, x) => a + x.n, 0);
   /** total＝年代補登；ownTotal＝自己賣補登 */
@@ -52,6 +54,18 @@ export async function addEraManual(db: Db, actor: string, v: { n: number; floor?
   await save(db, list);
   await db.insert(t.auditLog).values({ actor, action: 'era_manual_add', target: KEY, detail: JSON.stringify(e) });
   return list;
+}
+/** 改補登的類別（12-15：不用刪掉重補） */
+export async function setEraManualBox(db: Db, actor: string, id: string, box: string) {
+  if (!(OWN_BOXES as readonly string[]).includes(box)) throw new BookingError('INVALID', '類別不對');
+  const list = await listEraManual(db);
+  const x = list.find((e) => e.id === id);
+  if (!x) throw new BookingError('NOT_FOUND', '找不到這筆補登');
+  if (kindOf(x) !== 'own') throw new BookingError('INVALID', '年代的補登沒有類別');
+  const next = list.map((e) => (e.id === id ? { ...e, box } : e));
+  await save(db, next);
+  await db.insert(t.auditLog).values({ actor, action: 'era_manual_box', target: KEY, detail: JSON.stringify({ id, from: x.box ?? '', to: box }) });
+  return next;
 }
 export async function delEraManual(db: Db, actor: string, id: string) {
   const list = await listEraManual(db);
