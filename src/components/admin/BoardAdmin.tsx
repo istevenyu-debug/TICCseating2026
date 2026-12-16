@@ -53,12 +53,23 @@ export default function BoardAdmin({ b, eventName, act, busy, sure, confirm2, se
         </div>
       )}
 
-      <div className="tbl" style={{ marginTop: 10, maxWidth: 420 }}><table>
-        <thead><tr><th>框</th><th style={{ textAlign: 'right' }}>已驗</th><th style={{ textAlign: 'right' }}>應驗</th></tr></thead>
-        <tbody>{b.boxes.filter((x) => !x.hidden && (x.total || x.done)).map((x) => (
-          <tr key={x.name}><td>{x.name}</td><td className="mono" style={{ textAlign: 'right' }}>{x.done}</td><td className="mono" style={{ textAlign: 'right' }}>{x.total}</td></tr>
-        ))}</tbody>
-      </table></div>
+      {(() => {
+        // 12-17 使用者：欄位改成 售出、已入場、入場率，最下面有合計
+        const list = b.boxes.filter((x) => !x.hidden && (x.total || x.done));
+        const pct = (d: number, t: number) => (t ? `${Math.round((d / t) * 1000) / 10}%` : '—');
+        const R = { textAlign: 'right' as const };
+        const sum = { total: list.reduce((a, x) => a + x.total, 0), done: list.reduce((a, x) => a + x.done, 0) };
+        return (
+          <div className="tbl" style={{ marginTop: 10, maxWidth: 520 }}><table>
+            <thead><tr><th>框</th><th style={R}>售出</th><th style={R}>已入場</th><th style={R}>入場率</th></tr></thead>
+            <tbody>{list.map((x) => (
+              <tr key={x.name}><td>{x.name}</td><td className="mono" style={R}>{x.total}</td><td className="mono" style={R}>{x.done}</td><td className="mono" style={R}>{pct(x.done, x.total)}</td></tr>
+            ))}
+              <tr style={{ fontWeight: 700, borderTop: '2px solid #333' }}><td>合計</td><td className="mono" style={R}>{sum.total}</td><td className="mono" style={R}>{sum.done}</td><td className="mono" style={R}>{pct(sum.done, sum.total)}</td></tr>
+            </tbody>
+          </table></div>
+        );
+      })()}
 
       {!edit ? (
         <button className="btn small" style={{ marginTop: 8 }} onClick={() => setEdit(true)}>設定框（改名、排序、隱藏、哪些票算哪一框）</button>
