@@ -288,3 +288,30 @@ export async function cashRegroupDeleted(db: Db, actor: string) {
     return { groups };
   });
 }
+
+/**
+ * 12-18 使用者：現金購票當時選「不開」的，事後補開發票。
+ * 改這筆的發票資料，建立待開發票（放在「十、電子發票」待開清單，核對後再按開立）。
+ */
+export async function cashInvoiceLater(db: Db, actor: string, orderId: number, v: { type: string; code?: string; title?: string; email?: string }) {
+  const [o] = await db.select().from(t.orders).where(eq(t.orders.id, orderId));
+  const [po] = o ? await db.select().from(t.preorder).where(and(eq(t.preorder.linkId, o.linkId), eq(t.preorder.source, 'cash'))) : [];
+  if (!o || !po) throw new BookingError('NOT_FOUND', '找不到這筆現金購票');
+  if (o.status !== 'paid') throw new BookingError('INVALID', '這筆已刪除，不能開發票');
+  const live = (await db.select({ status: t.invoice.status }).from(t.invoice).where(eq(t.invoice.preorderId, po.id))).filter((x) => x.status !== 'void');
+  if (live.length) throw new BookingError('INVALID', '這筆已經有發票（已開或待開），請到「十、電子發票」處理');
+  if (po.amount <= 0) throw new BookingError('INVALID', '金額 0 元不能開發票');
+  const invType = v.type;
+  if (invType === 'none') throw new BookingError('INVALID', '請選發票種類');
+  const invCode = (v.code ?? '').trim().toUpperCase();
+  const invTitle = (v.title ?? '').trim().slice(0, 60);
+  const invEmail = (v.email ?? '').trim().toLowerCase() || (po.email ?? '');
+  const bad = invProblem(invType as never, invCode, invTitle);
+  if (bad) throw new BookingError('INVALID', bad);
+  if (invType === 'member' && !EMAIL.test(invEmail)) throw new BookingError('INVALID', '發票存 Email 載具：請填 Email');
+  await db.update(t.preorder).set({ invType, invCode: invType === 'member' ? '' : invCode, invTitle: invType === 'company' ? invTitle : '', email: invEmail || po.email }).where(eq(t.preorder.id, po.id));
+  await db.insert(t.auditLog).values({ actor, action: 'cash_invoice_later', target: `order:${o.id}`, detail: JSON.stringify({ orderNo: o.orderNo, invType, invCode, invTitle, email: invEmail }) });
+  const { createForPreorder } = await import('./einvoice');
+  const x = await createForPreorder(db, po.id, actor, undefined, true);
+  return { orderNo: o.orderNo, status: x?.status ?? 'off' };
+}

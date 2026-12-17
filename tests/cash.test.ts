@@ -217,3 +217,21 @@ describe('現金購票 4F／5F（12-15）', () => {
     expect((await salesOverview(db))!.hall.find((h) => h.key === '5F')!.sold).toBe(1);
   });
 });
+
+describe('現金購票補開發票（12-18）', () => {
+  it('選不開的可事後建立待開發票；0 元、已有發票、資料不全都擋', async () => {
+    await saveEinvConfig(db, 'admin', { enabled: '1', mode: 'mock', timing: 'review' }, '網管測試');
+    const { cashInvoiceLater } = await import('@/lib/cash');
+    const r = await cashSale(db, '網管', { ...base, seatIds: ['45-14'] });
+    expect(await msg(cashInvoiceLater(db, '網管', r.orderId, { type: 'company', code: '12345678', title: '' }))).toMatch(/統一編號|抬頭/);
+    expect(await msg(cashInvoiceLater(db, '網管', r.orderId, { type: 'member', email: 'bad' }))).toContain('Email');
+    const x = await cashInvoiceLater(db, '網管', r.orderId, { type: 'member', email: 'Buyer@X.com' });
+    expect(x.status).toBe('pending');
+    const [inv] = await db.select().from(t.invoice).where(eq(t.invoice.preorderId, r.preorderId));
+    expect(inv.status).toBe('pending');
+    expect(await msg(cashInvoiceLater(db, '網管', r.orderId, { type: 'member', email: 'buyer@x.com' }))).toContain('已經有發票');
+    const z = await cashSale(db, '網管', { ...base, amount: 0, seatIds: ['45-16'] });
+    expect(await msg(cashInvoiceLater(db, '網管', z.orderId, { type: 'member', email: 'buyer@x.com' }))).toContain('0 元');
+    expect((await listCash(db)).find((c) => c.orderId === r.orderId)?.invoice).toBe('待開');
+  });
+});

@@ -3757,12 +3757,43 @@ function CashSale() {
                 <input type="email" placeholder="重寄 QR 到這個 Email" value={resendTo[x.orderId] ?? ''} onChange={(e) => setResendTo((m) => ({ ...m, [x.orderId]: e.target.value }))} style={{ flex: '1 1 160px', minWidth: 0 }} />
                 <button className="btn small" disabled={busy || !(resendTo[x.orderId] ?? '').trim()} onClick={() => resend(x.orderId)}>重寄 QR</button>
               </div>}
+              {x.status === 'paid' && x.invoice === '沒有發票' && <CashInvLater orderId={x.orderId} amount={x.amount} busy={busy}
+                onDone={async (no) => { setMsg({ kind: 'ok', text: `${no} 已建立待開發票，請到「十、電子發票」待開清單核對後開立` }); await refresh(); }}
+                onErr={(m) => setErr(m)} post={post} />}
               {x.status === 'paid' && <div style={{ marginTop: 4 }}><ReasonCancel label="刪除這筆（座位放回可售）" go="確定刪除" hint="座位放回可售、這筆的 QR 失效，不會寄信給買方。發票已開立的要先到「十、電子發票」作廢。刪除後可重新劃位。"
                 onGo={async (reason) => { setErr(''); const r = await post<{ orderNo: string; freed: number; regrouped: number }>({ action: 'cash.cancel', orderId: x.orderId, reason }); if (r.ok) { setMsg({ kind: 'ok', text: `已刪除 ${r.data.orderNo}，${r.data.freed} 席放回可售${r.data.regrouped ? `，連座分組放回 ${r.data.regrouped} 組` : ''}` }); await refresh(); await act({ action: 'cash.list' }); } else setErr(r.message); }} /></div>}
             </div>
           ))}</details>}
       </>}
     </div>
+  );
+}
+
+/** 12-18：現金購票事後補開發票（建立待開） */
+function CashInvLater({ orderId, amount, busy, onDone, onErr, post }: { orderId: number; amount: number; busy: boolean; onDone: (no: string) => void; onErr: (m: string) => void;
+  post: <T>(body: Record<string, unknown>) => Promise<{ ok: true; data: T } | { ok: false; message: string }> }) {
+  const [f, setF] = useState({ type: 'member', code: '', title: '', email: '' });
+  const [going, setGoing] = useState(false);
+  if (amount <= 0) return <div className="small muted" style={{ marginTop: 4 }}>金額 0 元，不開發票</div>;
+  const need = f.type !== 'member';
+  const ready = (!need || f.code.trim()) && (f.type !== 'company' || f.title.trim());
+  return (
+    <details style={{ marginTop: 4 }}>
+      <summary className="small">補開發票</summary>
+      <div className="row" style={{ gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
+        <select value={f.type} onChange={(e) => setF({ ...f, type: e.target.value })} aria-label="發票種類">{INV_TYPES.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
+        {f.type === 'member' && <input type="email" placeholder="發票寄到（Email）" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} style={{ flex: '1 1 160px' }} />}
+        {need && <input placeholder={({ mobile: '手機條碼（例 /ABC1234）', cert: '自然人憑證號碼', donate: '愛心碼', company: '統一編號（8 碼）' } as Record<string, string>)[f.type] ?? '號碼'} value={f.code} onChange={(e) => setF({ ...f, code: e.target.value.toUpperCase() })} style={{ flex: '1 1 140px' }} />}
+        {f.type === 'company' && <input placeholder="公司抬頭" value={f.title} maxLength={60} onChange={(e) => setF({ ...f, title: e.target.value })} style={{ flex: '1 1 160px' }} />}
+        <button className="btn small pri" disabled={busy || going || !ready} onClick={async () => {
+          setGoing(true);
+          const r = await post<{ orderNo: string }>({ action: 'cash.invoice', orderId, ...f });
+          setGoing(false);
+          if (r.ok) onDone(r.data.orderNo); else onErr(r.message);
+        }}>建立待開發票</button>
+      </div>
+      <div className="small muted">NT${amount.toLocaleString('en-US')}。按了只會放進「十、電子發票」的待開清單，核對後在那裡按開立才是真的開出。</div>
+    </details>
   );
 }
 
