@@ -468,5 +468,41 @@ async function breakdown(db: Db, eventId: number,
     return { payer, rows: xs, n: xs.reduce((a, p) => a + p.n, 0), amount: xs.reduce((a, p) => a + p.amount, 0) };
   });
   const tot = (k: 'paidN' | 'freeN' | 'amount' | 'gear' | 'pending') => byArea.reduce((a, r) => a + r[k], 0);
-  return { byArea, payers, total: { paidN: tot('paidN'), freeN: tot('freeN'), amount: tot('amount'), gear: tot('gear'), pending: tot('pending') } };
+  const vsHome = await homeRecon(db, eventId, payers[0].amount, seats, info);
+  return { byArea, payers, vsHome, total: { paidN: tot('paidN'), freeN: tot('freeN'), amount: tot('amount'), gear: tot('gear'), pending: tot('pending') } };
+}
+
+/**
+ * 「自己收」和首頁「已到帳金額」對帳（12-28 使用者）：
+ * - 首頁＝2 樓劃位連結的已付款訂單，用核帳時填的「實際入帳金額」（沒填就用訂單金額）。
+ * - 自己收＝座位表上逐席加總的「訂單金額」（2M、3F 兩側、4F、5F，含現金購票）。
+ * 差在：① 2 樓以外的現金購票（首頁沒算）② 入帳金額和訂單金額不同的訂單 ③ 其他（座位不在座位表上…）。
+ */
+async function homeRecon(db: Db, eventId: number, ours: number,
+  seats: { id: string; area: string; cls: SeatClass; orderId: number | null }[],
+  info: Map<string, { vip: boolean; cash: boolean; unit: number }>) {
+  const os = await db.select({ id: t.orders.id, no: t.orders.orderNo, amount: t.orders.amount, floor: t.inviteLink.floor, buyer: t.orders.buyerName, conf: t.payment.confirmedAmount })
+    .from(t.orders).innerJoin(t.inviteLink, eq(t.inviteLink.id, t.orders.linkId)).leftJoin(t.payment, eq(t.payment.orderId, t.orders.id))
+    .where(and(eq(t.orders.eventId, eventId), eq(t.orders.status, 'paid')));
+  const home = os.filter((o) => o.floor === '2M').reduce((a, o) => a + (o.conf ?? o.amount), 0);
+  const items: { why: string; amount: number; list: string[] }[] = [];
+  // ① 自己收裡、首頁沒算的（劃位連結不是 2 樓）
+  const byOrder = new Map<number, number>();
+  for (const x of seats) {
+    if (!x.orderId || x.cls === 'gear' || x.cls === 'pending' || x.cls === 'unsold') continue;
+    const o = info.get(`${x.orderId}|${x.id}`);
+    if (!o || o.vip || o.unit <= 0) continue;
+    byOrder.set(x.orderId, (byOrder.get(x.orderId) ?? 0) + o.unit);
+  }
+  const notHome = os.filter((o) => o.floor !== '2M' && byOrder.has(o.id));
+  if (notHome.length) items.push({ why: '2 樓以外的現金購票（3F 兩側、4F、5F）：自己收有算，首頁沒算', amount: notHome.reduce((a, o) => a + byOrder.get(o.id)!, 0), list: notHome.map((o) => `${o.no} ${o.buyer ?? ''} ${byOrder.get(o.id)!.toLocaleString('en-US')}`) });
+  // ② 核帳時的實際入帳金額 ≠ 訂單金額
+  const diff = os.filter((o) => o.floor === '2M' && o.conf !== null && o.conf !== o.amount);
+  if (diff.length) items.push({ why: '核帳時填的實際入帳金額和訂單金額不同：自己收用訂單金額，首頁用入帳金額', amount: diff.reduce((a, o) => a + (o.amount - o.conf!), 0), list: diff.map((o) => `${o.no} ${o.buyer ?? ''} 訂單 ${o.amount.toLocaleString('en-US')}、入帳 ${o.conf!.toLocaleString('en-US')}`) });
+  // ③ 2 樓已付款訂單，座位表上沒算到自己收的（或多算的）
+  const twoM = os.filter((o) => o.floor === '2M');
+  const miss = twoM.filter((o) => (byOrder.get(o.id) ?? 0) !== o.amount && o.amount > 0);
+  if (miss.length) items.push({ why: '2 樓訂單金額和座位表上加總不同（座位換過、取消部分座位…）', amount: miss.reduce((a, o) => a + ((byOrder.get(o.id) ?? 0) - o.amount), 0), list: miss.map((o) => `${o.no} ${o.buyer ?? ''} 訂單 ${o.amount.toLocaleString('en-US')}、座位加總 ${(byOrder.get(o.id) ?? 0).toLocaleString('en-US')}`) });
+  const explained = items.reduce((a, x) => a + x.amount, 0);
+  return { home, ours, diff: ours - home, items, rest: ours - home - explained };
 }

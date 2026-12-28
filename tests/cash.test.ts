@@ -159,6 +159,11 @@ describe('現金購票（12-01）', () => {
     const f4 = d.byArea.find((x) => x.area === '4F')!;
     expect([f4.era, f4.freeN, f4.amount]).toEqual([3, 1, 2000 * 2 + 1500]);
     expect(d.payers.map((p) => [p.payer, p.n, p.amount])).toEqual([['自己收', 2, 6000], ['年代收', 3, 5500]]);
+    // 12-28：和首頁已到帳金額對帳——3F 兩側現金 3,000 首頁沒算
+    await cashSale(db, '網管', { ...base, seatIds: [side[1]], amount: 3000 });
+    const v = (await salesOverview(db))!.detail.vsHome;
+    expect([v.ours, v.home, v.diff, v.rest]).toEqual([9000, 6000, 3000, 0]);
+    expect(v.items.map((x) => x.amount)).toEqual([3000]);
     expect(d.payers[1].rows.map((x) => [x.area, x.price, x.n])).toEqual([['4F', 2000, 2], ['4F', 1500, 1]]);
   });
   it('12-08：刪除現金購票，2 樓連座分組放回；12-08 前刪除的用存檔補回', async () => {

@@ -89,6 +89,14 @@ export function SalesCard({ s, act, admin, busy }: { s: SalesOverview | null; ac
           <tr style={{ fontWeight: 700, background: 'var(--soft, #f5f7fb)' }}><td colSpan={4}>{p.payer} 小計</td><td style={r}>{n(p.n)}</td><td style={r}>{n(p.amount)}</td></tr>
         </Fragment>))}
           <tr style={{ fontWeight: 800, borderTop: '2px solid var(--line)' }}><td colSpan={4}>合計（收費）</td><td style={r}>{n(s.detail.total.paidN)}</td><td style={r}>{n(s.detail.total.amount)}</td></tr>
+          {s.detail.vsHome.diff !== 0 && <tr className="small"><td colSpan={6} style={{ whiteSpace: 'normal', maxWidth: 640 }}>
+            <b>自己收 {n(s.detail.vsHome.ours)} 和首頁「已到帳金額」{n(s.detail.vsHome.home)} 差 {n(s.detail.vsHome.diff)}：</b>
+            <ul style={{ margin: '2px 0 0 18px', padding: 0 }}>
+              {s.detail.vsHome.items.map((it) => <li key={it.why}>{it.why}：<b>{it.amount > 0 ? '+' : ''}{n(it.amount)}</b>
+                <div className="muted">{it.list.slice(0, 40).join('；')}{it.list.length > 40 ? `…（共 ${it.list.length} 筆）` : ''}</div></li>)}
+              {s.detail.vsHome.rest !== 0 && <li className="err-text">其他差 {n(s.detail.vsHome.rest)}（請截圖給我查）</li>}
+            </ul>
+          </td></tr>}
           <tr className="small muted"><td colSpan={6}>未收費 {n(s.detail.total.freeN)} 席（VIP、公益、網紅、記者、贈席、志工、年代 0 元…）不列入金額。自己收的單價是每席實收（組合票照方案分攤）。</td></tr>
         </tbody>
       </table></div>
