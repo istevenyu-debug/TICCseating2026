@@ -234,6 +234,7 @@ export async function issueInvoice(db: Db, invoiceId: number, actor: string, for
   if (inv.checks.length && !force) throw new BookingError('CHECK', `${inv.orderNo} 有異常尚未確認：${inv.checks.join('；')}`);
   const [po] = inv.preorderId ? await db.select().from(t.preorder).where(eq(t.preorder.id, inv.preorderId)) : [];
   if (!po) throw new BookingError('NOT_FOUND', '找不到這張發票的訂單');
+  if (po.status === 'cancelled') { await voidPendingForPreorder(db, po.id); throw new BookingError('INVALID', `${inv.orderNo} 訂單已取消，不能開立（這張待開發票已自動作廢）`); }
   const [ev] = await db.select().from(t.event).where(eq(t.event.id, po.eventId));
 
   // 品項：依訂單內容；組合票含贈票時註明
@@ -392,7 +393,18 @@ export async function invoicePrintUrl(db: Db, id: number, post: EinvPost = realP
   return { url: r.InvoiceHtml };
 }
 
+/** 訂單取消時，還沒開立的發票（待開、失敗）一起作廢，不留在「待開立」（12-28） */
+export async function voidPendingForPreorder(db: Db, preorderId: number, why = '訂單已取消') {
+  return db.update(t.invoice).set({ status: 'void', voidReason: why })
+    .where(and(eq(t.invoice.preorderId, preorderId), inArray(t.invoice.status, ['pending', 'failed']))).returning({ id: t.invoice.id });
+}
+
 export async function listInvoices(db: Db) {
+  // 補救（12-28）：之前取消訂單沒有順便作廢待開發票 → 訂單已取消的待開／失敗發票改成已作廢
+  const stale = await db.update(t.invoice).set({ status: 'void', voidReason: '訂單已取消（自動作廢未開立的發票）' })
+    .where(and(inArray(t.invoice.status, ['pending', 'failed']), sql`exists (select 1 from ${t.preorder} where ${t.preorder.id} = ${t.invoice.preorderId} and ${t.preorder.status} = 'cancelled')`))
+    .returning({ id: t.invoice.id, no: t.invoice.orderNo });
+  if (stale.length) await db.insert(t.auditLog).values({ actor: '系統', action: 'invoice_void_cancelled', target: 'invoice', detail: JSON.stringify(stale) });
   const rows = await db.select({ inv: t.invoice, po: t.preorder }).from(t.invoice).leftJoin(t.preorder, eq(t.preorder.id, t.invoice.preorderId)).orderBy(desc(t.invoice.id));
   const evs = await db.select({ id: t.event.id, name: t.event.name, item: t.event.invItemName }).from(t.event);
   const lines = (po: typeof t.preorder.$inferSelect | null) => {

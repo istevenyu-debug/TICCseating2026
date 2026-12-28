@@ -369,4 +369,19 @@ describe('取消已確認訂單（不寄信）', () => {
     await expect(cancelConfirmedPreorder(db, 'admin', p.id, '測試單')).rejects.toThrow('劃位成功');
     expect((await db.select().from(t.preorder).where(eq(t.preorder.id, p.id)))[0].status).toBe('confirmed');
   });
+
+  it('12-28：取消後，還沒開立的待開發票一起作廢，不留在待開立；舊資料打開發票清單時自動補作廢', async () => {
+    const { p } = await confirmed();
+    const { listInvoices } = await import('@/lib/einvoice');
+    const { cancelConfirmedPreorder } = await import('@/lib/preorder');
+    const mk = () => db.insert(t.invoice).values({ preorderId: p.id, orderNo: p.no, status: 'pending', amount: 1000, buyer: '', env: 'test', relateNumber: `R${Date.now()}${Math.random()}`.slice(0, 30) } as never);
+    await mk();
+    await cancelConfirmedPreorder(db, 'admin', p.id, '測試單');
+    let inv = (await listInvoices(db)).filter((x) => x.preorderId === p.id);
+    expect(inv.map((x) => x.status)).toEqual(['void']);
+    // 舊資料：訂單已取消，但待開發票還在
+    await mk();
+    inv = (await listInvoices(db)).filter((x) => x.preorderId === p.id);
+    expect(inv.every((x) => x.status === 'void')).toBe(true);
+  });
 });

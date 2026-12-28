@@ -16,7 +16,7 @@ import { normalizePhone } from './validation';
 import { formatRemits, parseRemits } from './reconcile';
 import { siteOrigin } from './push';
 import { invDesc, invProblem } from './invoiceRules';
-import { getEinvConfig, verifyBuyer, type EinvPost } from './einvoice';
+import { getEinvConfig, verifyBuyer, voidPendingForPreorder, type EinvPost } from './einvoice';
 
 async function currentEvent(db: Db) {
   const [ev] = await db.select().from(t.event).orderBy(t.event.id).limit(1);
@@ -583,6 +583,7 @@ export async function cancelPreorder(db: Db, actor: string, id: number, reason =
   const stamp = new Date().toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
   const note = `${po.note ? `${po.note}\n` : ''}${stamp} ${actor} 取消${reason ? `：${reason}` : ''}`.slice(-1000);
   await db.update(t.preorder).set({ status: 'cancelled', note, seenAt: po.seenAt ?? new Date() }).where(eq(t.preorder.id, id));
+  await voidPendingForPreorder(db, id);
   if (po.source !== 'form') await db.insert(t.notification).values({
     channel: 'email', template: 'preorder_cancelled', recipient: po.email,
     content: `【${ev.name}】${po.name} 您好，您的認購登記 ${po.no} 已取消${reason ? `（${reason}）` : ''}。如有疑問或已匯款，請聯繫主辦方。`,
@@ -628,6 +629,7 @@ export async function cancelConfirmedPreorder(db: Db, actor: string, id: number,
     const stamp = new Date().toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
     const note = `${po.note ? `${po.note}\n` : ''}${stamp} ${actor} 取消（已確認、不寄信）：${reason}`.slice(-1000);
     await tx.update(t.preorder).set({ status: 'cancelled', note, seenAt: po.seenAt ?? new Date() }).where(eq(t.preorder.id, id));
+    await voidPendingForPreorder(tx as unknown as Db, id);
     await tx.insert(t.auditLog).values({ actor, action: 'preorder_cancel_confirmed', target: `preorder:${id}`, detail: JSON.stringify({ reason, linkId: po.linkId, freed }) });
     return { freed };
   });
