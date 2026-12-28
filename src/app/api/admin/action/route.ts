@@ -39,7 +39,7 @@ import { cashInvoiceLater, cashRegroupDeleted, cashSetCat, cashCancel, cashResen
 import { reminderView, saveReminder, testReminder } from '@/lib/reminder';
 import { getAutoStop, queuedCount, setAutoStop } from '@/lib/autoStop';
 import { setVipCard, vipCardAction } from '@/lib/vipCard';
-import { invoiceLookup, invoicePrintUrl, backfillInvoices, createForPreorder, editInvoiceBuyer, issueBatch, recheckInvoice, saveEinvConfig, voidInvoice } from '@/lib/einvoice';
+import { invoiceLookup, notifyInvoice, invoicePrintUrl, backfillInvoices, createForPreorder, editInvoiceBuyer, issueBatch, recheckInvoice, saveEinvConfig, voidInvoice } from '@/lib/einvoice';
 
 const joinBase = (req: Request) => (process.env.PUBLIC_BASE_URL || originOf(req)).replace(/\/$/, '');
 
@@ -210,6 +210,7 @@ const action = z.discriminatedUnion('action', [
   z.object({ action: z.literal('user.create'), username: z.string().max(30), displayName: z.string().max(40), password: z.string().max(100).optional(), role: z.enum(['admin', 'staff', 'finance']) }),
   z.object({ action: z.literal('user.update'), id, displayName: z.string().max(40).optional(), role: z.enum(['admin', 'staff', 'finance']).optional(), active: z.boolean().optional(), password: z.string().max(100).optional() }),
   z.object({ action: z.literal('invoice.lookup'), id }),
+  z.object({ action: z.literal('invoice.notify'), id, email: z.string().max(120) }),
   z.object({ action: z.literal('preorder.restore'), id, notify: z.boolean() }),
   z.object({ action: z.literal('preorder.cancelConfirmed'), id, reason: z.string({ required_error: '請填寫取消原因' }).trim().min(2, '請填寫取消原因').max(100) }),
   z.object({ action: z.literal('preorder.remits'), id, remits: z.array(z.unknown()).max(5) }),
@@ -314,6 +315,7 @@ export async function POST(req: Request) {
         case 'invoice.void': await assertFinanceInvoices(db, [a.id]); return voidInvoice(db, a.id, who, a.reason, !!a.reopen);
         case 'invoice.print': await assertFinanceInvoices(db, [a.id]); return invoicePrintUrl(db, a.id);
         case 'invoice.lookup': await assertFinanceInvoices(db, [a.id]); return invoiceLookup(db, a.id);
+        case 'invoice.notify': await assertFinanceInvoices(db, [a.id]); return notifyInvoice(db, a.id, who, a.email);
         default: throw new BookingError('FORBIDDEN', '會計帳號只能處理電子發票與對帳');
       }
     }
@@ -516,6 +518,7 @@ export async function POST(req: Request) {
       case 'preorder.check': return checkPreorder(db, who, a.id, { paid: a.paid, line: a.line });
       case 'invoice.print': return invoicePrintUrl(db, a.id);
       case 'invoice.lookup': return invoiceLookup(db, a.id);
+      case 'invoice.notify': return notifyInvoice(db, a.id, who, a.email);
       case 'preorder.cancelConfirmed': mustBeAdmin(); return cancelConfirmedPreorder(db, who, a.id, a.reason);
       case 'preorder.restore': { const r = await restorePreorder(db, who, a.id, a.notify); if (a.notify) dispatchQueued(db).catch(() => undefined); return r; }
       case 'preorder.remits': return setPreorderRemits(db, who, a.id, a.remits);

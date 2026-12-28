@@ -34,7 +34,8 @@ type Gate = { id: number; name: string; token: string; active: boolean; count: n
 type Checkins = { total: number; entered: number; era: number; eraManual?: number; ownManual?: number; eraPaperIn?: number; eraSeatIn?: number; eraPaperSold?: number; eraListed?: number; recent: { id: number; serial: string; at: string; manual: boolean; gate: string; seatId: string; holder: string | null }[] };
 type EinvPublic = { enabled: boolean; mode: 'mock' | 'test' | 'prod'; timing: 'auto' | 'review'; merchantId: string; keySet: boolean; ivSet: boolean; taxType: string; itemName: string; log: { at: string; actor: string; detail: string }[] };
 type Inv = { id: number; orderNo: string; status: string; env: string; invoiceNo: string; invoiceDate: string; randomNumber: string; amount: number; buyer: string; checks: string[]; error: string | null;
-  issuedBy: string | null; voidReason: string | null; lines: { name: string; qty: number; unit: string; price: number; amount: number }[]; name: string; phone: string; email: string; paidAmount: number | null; invType: string; invCode: string; invTitle: string; preorderId: number | null; confirmedAt: string | null };
+  issuedBy: string | null; voidReason: string | null; lines: { name: string; qty: number; unit: string; price: number; amount: number }[]; name: string; phone: string; email: string; paidAmount: number | null; invType: string; invCode: string; invTitle: string; preorderId: number | null; confirmedAt: string | null;
+  mail: { to: string; problem: string; notified: { to: string; at: string; by: string }[]; needs: boolean } | null };
 type Bank = { id: number; at: string; amount: number; last5: string; memo: string; ignored: boolean };
 type State = AdminState & { bank: Bank[]; user: { username: string; displayName: string; role: string }; users: Awaited<ReturnType<typeof import('@/lib/accounts').listUsers>>; setups: Record<number, string>; financeCombos: number[]; notify: NotifyPublic; einvoice: EinvPublic; invoices: Inv[]; pushLink: boolean; backups: { dir: string; count: number; list: { name: string; size: number; at: string }[] }; vips: Awaited<ReturnType<typeof import('@/lib/vip').listVips>>; notifications: Notice[]; preorders: Pre[]; flowImage: string | null; preorderSettings: { rateLimit: number; waitlistCap: number; intro: string; defaultIntro: string }; line: { groups: { name: string; url: string }[]; map: Record<string, number> }; preMenu: { kind: 'combo' | 'zone'; id: number; name: string; price: number; desc: string; unit: string }[]; form: { key: string; base: string }; audit: { id: number; at: string; actor: string; action: string; what: string; target: string }[]; gates: Gate[]; checkins: Checkins; floor3: Awaited<ReturnType<typeof import('@/lib/card').floor3State>>; cardLinks: Awaited<ReturnType<typeof import('@/lib/cardLink').listCardLinks>>; join: Awaited<ReturnType<typeof import('@/lib/joinQueue').joinAdminState>>; gift?: Awaited<ReturnType<typeof import('@/lib/joinGift').giftAdminState>>; sales: import('@/lib/sales').SalesOverview | null; buyerCheck: BuyerCheckData | null; board: Awaited<ReturnType<typeof import('@/lib/checkinBoard').boardAdminState>> | null; safeMode?: boolean; upgrades?: import('@/lib/upgrade').Upgrade[]; vipMails?: Awaited<ReturnType<typeof import('@/lib/vipImport').pendingImportMails>>; charity?: Awaited<ReturnType<typeof import('@/lib/charity').listCharity>> | null; vipCard?: ReturnType<typeof import('@/lib/vipCard').adminView>; charityCard?: ReturnType<typeof import('@/lib/vipCard').adminView>; influencerCard?: ReturnType<typeof import('@/lib/vipCard').adminView>; paidCard?: ReturnType<typeof import('@/lib/vipCard').adminView>; crewLead?: Awaited<ReturnType<typeof import('@/lib/crew').leadAdminView>> | null; practice?: { liveAt: string } & Awaited<ReturnType<typeof import('@/lib/practice').practiceStats>> };
 type Delivery = { channel: string; status: string; error: string | null }[];
@@ -2668,6 +2669,7 @@ function InvoiceRow({ x, on, toggle }: { x: Inv; on: boolean; toggle: () => void
   const [ed, setEd] = useState({ invType: x.invType, invCode: x.invCode, invTitle: x.invTitle, email: x.email });
   const [vr, setVr] = useState({ reason: '', reopen: true });
   const [look, setLook] = useState<Look | null>(null);
+  const [mailTo, setMailTo] = useState(x.email);
   const canPick = x.status === 'pending' || x.status === 'failed';
   return (
     <>
@@ -2680,6 +2682,8 @@ function InvoiceRow({ x, on, toggle }: { x: Inv; on: boolean; toggle: () => void
         <td>
           <span className={`pill ${x.status === 'issued' ? 'p-paid' : x.status === 'void' ? 'p-cancelled' : 'p-pending'}`}>{INV_STATUS[x.status] ?? x.status}</span>
           {x.status === 'issued' && <div className="mono small">{x.invoiceNo}{x.env !== 'prod' && <span className="err-text">（{x.env === 'mock' ? '模擬' : '測試'}）</span>}</div>}
+          {x.status === 'issued' && x.mail?.needs && <div className="small err-text">✉ 可能沒寄到通知信</div>}
+          {x.status === 'issued' && !!x.mail?.notified.length && <div className="small" style={{ color: 'var(--ok)' }}>✉ 已補寄</div>}
           {canPick && x.checks.length > 0 && <div className="small err-text">⚠ {x.checks.length} 項異常</div>}
           {canPick && x.confirmedAt && taipeiDay(x.confirmedAt) !== taipeiDay(new Date().toISOString()) && <div className="small err-text">{taipeiDay(x.confirmedAt).slice(5).replace('-', '/')} 收訖，現在開日期會是今天</div>}
           {x.status === 'failed' && <div className="small err-text">{x.error}</div>}
@@ -2704,8 +2708,23 @@ function InvoiceRow({ x, on, toggle }: { x: Inv; on: boolean; toggle: () => void
               {x.env !== 'mock' && <button className="btn small" style={{ marginLeft: 6 }} disabled={busy} onClick={async () => {
                 const r = await act({ action: 'invoice.lookup', id: x.id }) as Look | null; if (r) setLook(r);
               }}>向綠界查詢</button>}</span></>}
+            {x.status === 'issued' && x.mail && <><span className="muted">通知信</span><span>
+              {x.mail.to ? <>開立時綠界寄到 <b>{x.mail.to}</b></> : <>開立時<b>沒有 Email</b></>}
+              {x.mail.problem && <div className="small err-text">⚠ {x.mail.problem}</div>}
+              {x.mail.notified.map((n, i) => <div key={i} className="small" style={{ color: 'var(--ok)' }}>✓ {new Date(n.at).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false })} {n.by} 補寄到 {n.to}</div>)}
+            </span></>}
             {x.status === 'void' && <><span className="muted">作廢</span><span>{x.invoiceNo}：{x.voidReason}</span></>}
           </div>
+          {x.status === 'issued' && x.env !== 'test' && (
+            <div className="row" style={{ marginTop: 8 }}>
+              <input type="email" value={mailTo} placeholder="補寄到的 Email" style={{ maxWidth: 260 }} onChange={(e) => setMailTo(e.target.value)} />
+              <button className="btn small" disabled={busy || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mailTo.trim())} onClick={() => confirm2(`notify${x.id}`, async () => {
+                const r = await act({ action: 'invoice.notify', id: x.id, email: mailTo.trim() }) as { invoiceNo: string; to: string; real: boolean } | null;
+                if (r) setMsg({ kind: 'ok', text: r.real ? `已請綠界補寄發票 ${r.invoiceNo} 的開立通知到 ${r.to}` : `模擬模式：已記錄補寄 ${r.invoiceNo} → ${r.to}（沒有真的寄）` });
+              })}>{sure === `notify${x.id}` ? `再按一次：寄到 ${mailTo.trim()}` : '補寄發票通知'}</button>
+              <span className="small muted">按兩次才會寄；綠界寄「發票開立通知」給買方，發票不會重開。</span>
+            </div>
+          )}
           {look && (
             <div className="note" style={{ marginTop: 8, background: 'var(--bg2, #f4f6fa)' }}>
               <b>綠界端的資料</b>（{look.status}・{look.uploaded}）
@@ -2753,11 +2772,11 @@ function FinanceApp({ fin, msg, setMsg }: { fin: FinState; msg: { kind: 'ok' | '
   const { act, busy, sure, confirm2 } = useAdmin();
   const [view, setView] = useState<'inv' | 'rec' | 'buy'>('inv');
   const unpaid = fin.preorders.filter((p) => p.status !== 'cancelled' && !p.paidOkAt).length;
-  const [filter, setFilter] = useState<'todo' | 'issued' | 'void' | 'all'>('todo');
+  const [filter, setFilter] = useState<'todo' | 'issued' | 'nomail' | 'void' | 'all'>('todo');
   const [sel, setSel] = useState<Set<number>>(new Set());
   const c = fin.einvoice;
   const all = fin.invoices;
-  const list = all.filter((x) => filter === 'all' || (filter === 'todo' ? x.status === 'pending' || x.status === 'failed' : x.status === filter));
+  const list = all.filter((x) => filter === 'all' || (filter === 'nomail' ? !!x.mail?.needs : filter === 'todo' ? x.status === 'pending' || x.status === 'failed' : x.status === filter));
   const todo = all.filter((x) => x.status === 'pending' || x.status === 'failed');
   const flagged = all.filter((x) => sel.has(x.id) && x.checks.length);
   const toggle = (id: number) => setSel((p) => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });
@@ -2794,7 +2813,7 @@ function FinanceApp({ fin, msg, setMsg }: { fin: FinState; msg: { kind: 'ok' | '
         <div className="card">
           <h2>發票
             <select value={filter} style={{ width: 'auto' }} onChange={(e) => { setFilter(e.target.value as typeof filter); setSel(new Set()); }}>
-              <option value="todo">待開立（{todo.length}）</option><option value="issued">已開立</option><option value="void">已作廢</option><option value="all">全部</option>
+              <option value="todo">待開立（{todo.length}）</option><option value="issued">已開立</option><option value="nomail">已開立・可能沒寄到通知信（{all.filter((x) => x.mail?.needs).length}）</option><option value="void">已作廢</option><option value="all">全部</option>
             </select>
           </h2>
           <p className="small muted" style={{ margin: '0 0 8px' }}>
@@ -3017,10 +3036,10 @@ function AccountsCard() {
 
 function Invoices() {
   const { st, act, busy, setMsg, sure, confirm2 } = useAdmin();
-  const [filter, setFilter] = useState<'todo' | 'issued' | 'void' | 'all'>('todo');
+  const [filter, setFilter] = useState<'todo' | 'issued' | 'nomail' | 'void' | 'all'>('todo');
   const [sel, setSel] = useState<Set<number>>(new Set());
   const c = st.einvoice;
-  const list = st.invoices.filter((x) => filter === 'all' || (filter === 'todo' ? x.status === 'pending' || x.status === 'failed' : x.status === filter));
+  const list = st.invoices.filter((x) => filter === 'all' || (filter === 'nomail' ? !!x.mail?.needs : filter === 'todo' ? x.status === 'pending' || x.status === 'failed' : x.status === filter));
   const todo = st.invoices.filter((x) => x.status === 'pending' || x.status === 'failed');
   const chosen = st.invoices.filter((x) => sel.has(x.id));
   const flagged = chosen.filter((x) => x.checks.length);
@@ -3043,7 +3062,7 @@ function Invoices() {
         <div className="card">
           <h2>發票
             <select value={filter} style={{ width: 'auto' }} onChange={(e) => { setFilter(e.target.value as typeof filter); setSel(new Set()); }}>
-              <option value="todo">待開立（{todo.length}）</option><option value="issued">已開立</option><option value="void">已作廢</option><option value="all">全部</option>
+              <option value="todo">待開立（{todo.length}）</option><option value="issued">已開立</option><option value="nomail">已開立・可能沒寄到通知信（{st.invoices.filter((x) => x.mail?.needs).length}）</option><option value="void">已作廢</option><option value="all">全部</option>
             </select>
           </h2>
           <p className="small muted" style={{ margin: '0 0 8px' }}>一筆訂單（收款）開一張。確認收訖時建立，電腦先核對金額與發票對象；有異常的紅底標出，人工確認後才能開。<b>發票日期是開立當天</b>，建議每天收工前把當天收訖的開完。</p>

@@ -272,7 +272,7 @@ export async function issueInvoice(db: Db, invoiceId: number, actor: string, for
     if (r.RtnCode !== 1 || !r.InvoiceNo) throw new Error(`綠界：${r.RtnMsg || `錯誤代碼 ${r.RtnCode}`}`);
     const [done] = await db.update(t.invoice).set({ ...base, status: 'issued', invoiceNo: r.InvoiceNo, invoiceDate: r.InvoiceDate ?? '', randomNumber: r.RandomNumber ?? '', error: null, createdAt: new Date() })
       .where(eq(t.invoice.id, invoiceId)).returning();
-    await db.insert(t.auditLog).values({ actor, action: 'invoice_issue', target: `invoice:${invoiceId}`, detail: JSON.stringify({ no: r.InvoiceNo, order: po.no, force }) });
+    await db.insert(t.auditLog).values({ actor, action: 'invoice_issue', target: `invoice:${invoiceId}`, detail: JSON.stringify({ no: r.InvoiceNo, order: po.no, force, to: po.email ?? '' }) });
     return done;
   } catch (e) {
     const [bad] = await db.update(t.invoice).set({ ...base, status: 'failed', error: String((e as Error).message ?? e).slice(0, 300) }).where(eq(t.invoice.id, invoiceId)).returning();
@@ -413,7 +413,9 @@ export async function listInvoices(db: Db) {
     const label = invLabel(ev.name, ev.item);
     return po.items.map((it) => ({ name: invItemName(label, it.kind, it.name), qty: it.qty, unit: it.kind === 'combo' ? '套' : '張', price: it.price, amount: it.price * it.qty }));
   };
+  const mails = await mailStatus(db, rows.map((r) => r.inv), rows.map((r) => r.po));
   return rows.map(({ inv, po }) => ({
+    mail: mails.get(inv.id) ?? null,
     lines: lines(po),
     id: inv.id, orderNo: inv.orderNo, status: inv.status, env: inv.env, invoiceNo: inv.invoiceNo, invoiceDate: inv.invoiceDate, randomNumber: inv.randomNumber,
     amount: inv.amount, buyer: inv.buyer, checks: inv.checks, error: inv.error, issuedBy: inv.issuedBy, voidReason: inv.voidReason,
@@ -443,4 +445,51 @@ export async function invoiceForLink(db: Db, linkId: number) {
   if (!po) return null;
   const [inv] = await db.select().from(t.invoice).where(and(eq(t.invoice.preorderId, po.id), eq(t.invoice.status, 'issued')));
   return inv ?? null;
+}
+
+/* ---------- 發票通知信（12-29）：綠界開立時寄到買方 Email；找出可能沒寄到的、由人按「補寄」 ---------- */
+
+type MailInfo = { to: string; problem: string; notified: { to: string; at: string; by: string }[]; needs: boolean };
+/**
+ * 開立時寄到哪：12-29 起開立時記在操作紀錄（invoice_issue.to）；之前的用「開立後有沒有改過 Email」推回去。
+ * problem：測試／模擬發票（綠界不寄）、開立時沒有 Email、開立後改過 Email。補寄過就不算 needs。
+ */
+async function mailStatus(db: Db, invs: (typeof t.invoice.$inferSelect)[], pos: ((typeof t.preorder.$inferSelect) | null)[]) {
+  const out = new Map<number, MailInfo>();
+  const issued = invs.map((inv, i) => ({ inv, po: pos[i] })).filter((x) => x.inv.status === 'issued');
+  if (!issued.length) return out;
+  const logs = await db.select().from(t.auditLog).where(inArray(t.auditLog.action, ['invoice_issue', 'invoice_notify', 'preorder_email']));
+  for (const { inv, po } of issued) {
+    const issueLog = logs.filter((l) => l.action === 'invoice_issue' && l.target === `invoice:${inv.id}`).at(-1);
+    let to: string | undefined;
+    try { to = issueLog ? (JSON.parse(issueLog.detail ?? '{}') as { to?: string }).to : undefined; } catch { to = undefined; }
+    if (to === undefined) {
+      const later = logs.filter((l) => l.action === 'preorder_email' && l.target === `preorder:${inv.preorderId}` && l.at > inv.createdAt).sort((a, b) => +a.at - +b.at)[0];
+      try { to = later ? (JSON.parse(later.detail ?? '{}') as { from?: string }).from ?? '' : po?.email ?? ''; } catch { to = po?.email ?? ''; }
+    }
+    const notified = logs.filter((l) => l.action === 'invoice_notify' && l.target === `invoice:${inv.id}`).map((l) => {
+      let d: { to?: string } = {}; try { d = JSON.parse(l.detail ?? '{}'); } catch { /* 略過 */ }
+      return { to: d.to ?? '', at: l.at.toISOString(), by: l.actor };
+    });
+    const cur = (po?.email ?? '').trim().toLowerCase();
+    const problem = inv.env !== 'prod' ? `${inv.env === 'mock' ? '模擬' : '測試'}發票：綠界不會寄通知信`
+      : !to ? '開立時沒有 Email：綠界沒有寄通知信'
+      : cur && cur !== to.trim().toLowerCase() ? `開立後改過 Email：通知信寄到舊的 ${to}` : '';
+    out.set(inv.id, { to: to ?? '', problem, notified, needs: inv.env === 'prod' && !!problem && !notified.length });
+  }
+  return out;
+}
+
+/** 補寄發票開立通知（綠界 InvoiceNotify，只寄給客戶）：一定要人按，不自動寄 */
+export async function notifyInvoice(db: Db, invoiceId: number, actor: string, email: string, post: EinvPost = realPost) {
+  const to = email.trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) throw new BookingError('INVALID', 'Email 格式不對');
+  const [inv] = await db.select().from(t.invoice).where(eq(t.invoice.id, invoiceId));
+  if (!inv || inv.status !== 'issued') throw new BookingError('INVALID', '只有已開立的發票能補寄通知');
+  const cfg = await getEinvConfig(db);
+  if (inv.env !== cfg.mode) throw new BookingError('INVALID', `這張是${inv.env === 'prod' ? '正式' : inv.env === 'test' ? '測試' : '模擬'}模式開的，現在電子發票設定是${cfg.mode === 'prod' ? '正式' : cfg.mode === 'test' ? '測試' : '模擬'}模式，不能補寄`);
+  const r = await call(db, cfg, '/B2CInvoice/InvoiceNotify', { InvoiceNo: inv.invoiceNo, NotifyMail: to, Notify: 'E', InvoiceTag: 'I', Notified: 'C' }, post);
+  if (r.RtnCode !== 1) throw new BookingError('INVALID', `綠界：${r.RtnMsg || `錯誤代碼 ${r.RtnCode}`}`);
+  await db.insert(t.auditLog).values({ actor, action: 'invoice_notify', target: `invoice:${invoiceId}`, detail: JSON.stringify({ no: inv.invoiceNo, to, env: inv.env }) });
+  return { invoiceNo: inv.invoiceNo, to, real: inv.env === 'prod' };
 }

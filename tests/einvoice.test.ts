@@ -7,7 +7,7 @@ import * as A from '@/lib/admin';
 import { getBookingState, holdSeats, submitOrder } from '@/lib/booking';
 import { confirmPreorder, listPreorders, preorderMenu, submitPreorder } from '@/lib/preorder';
 import {
-  ECPAY_TEST, invoiceLookup, invoicePrintUrl, backfillInvoices, createForPreorder, ecpayDecrypt, ecpayEncrypt, editInvoiceBuyer, invoiceForLink, issueBatch, issueInvoice, listInvoices,
+  ECPAY_TEST, notifyInvoice, invoiceLookup, invoicePrintUrl, backfillInvoices, createForPreorder, ecpayDecrypt, ecpayEncrypt, editInvoiceBuyer, invoiceForLink, issueBatch, issueInvoice, listInvoices,
   publicEinvConfig, saveEinvConfig, voidInvoice, type EinvPost,
 } from '@/lib/einvoice';
 import { invProblem, ubnValid } from '@/lib/invoiceRules';
@@ -275,5 +275,34 @@ describe('向綠界查詢發票', () => {
     expect(r).toMatchObject({ invoiceNo: 'AB12345678', amount: 12160, buyer: '貴賓', ubn: '', tax: '應稅', status: '已開立', uploaded: '尚未上傳財政部', match: true });
     expect(r.items[0]).toMatchObject({ name: '祈福音樂會 入場券（雙人套票）', qty: 2, unit: '套', price: 6080 });
     expect(ecpay.calls.at(-1)!.data.RelateNumber).toMatch(/^P0001/);
+  });
+});
+
+describe('發票通知信（12-29）', () => {
+  it('列出可能沒寄到的；補寄要指定 Email，送綠界 InvoiceNotify（只寄客戶）；補寄過就不再列', async () => {
+    await saveEinvConfig(db, 'admin', { enabled: '1', mode: 'test', timing: 'auto' }, '網管');
+    const ecpay = fakeEcpay({ '/B2CInvoice/Issue': issued('AB12345678') });
+    const { preorderId } = await confirmed({}, ecpay.post);
+    const inv = (await createForPreorder(db, preorderId, 'admin', ecpay.post))!;
+    let x = (await listInvoices(db)).find((i) => i.id === inv.id)!;
+    expect(x.mail).toMatchObject({ to: 'lin@example.com', needs: false });
+    expect(x.mail!.problem).toContain('測試發票');
+    // 當成正式發票：開立後改 Email → 通知信寄到舊的
+    await db.update(t.invoice).set({ env: 'prod' }).where(eq(t.invoice.id, inv.id));
+    const { updatePreorderEmail } = await import('@/lib/preorder');
+    await updatePreorderEmail(db, 'admin', preorderId, 'new@example.com', false);
+    x = (await listInvoices(db)).find((i) => i.id === inv.id)!;
+    expect(x.mail).toMatchObject({ to: 'lin@example.com', needs: true });
+    expect(x.mail!.problem).toContain('改過 Email');
+    // 模式不同不能補寄
+    await expect(notifyInvoice(db, inv.id, 'admin', 'new@example.com', ecpay.post)).rejects.toThrow('不能補寄');
+    await db.update(t.invoice).set({ env: 'test' }).where(eq(t.invoice.id, inv.id));
+    await expect(notifyInvoice(db, inv.id, 'admin', 'bad', ecpay.post)).rejects.toThrow('Email');
+    expect(await notifyInvoice(db, inv.id, 'admin', 'new@example.com', ecpay.post)).toMatchObject({ invoiceNo: 'AB12345678', to: 'new@example.com', real: false });
+    expect(ecpay.calls.find((c) => c.path === '/B2CInvoice/InvoiceNotify')!.data).toMatchObject({ InvoiceNo: 'AB12345678', NotifyMail: 'new@example.com', Notify: 'E', InvoiceTag: 'I', Notified: 'C' });
+    await db.update(t.invoice).set({ env: 'prod' }).where(eq(t.invoice.id, inv.id));
+    x = (await listInvoices(db)).find((i) => i.id === inv.id)!;
+    expect(x.mail!.notified.map((n) => n.to)).toEqual(['new@example.com']);
+    expect(x.mail!.needs).toBe(false);
   });
 });
