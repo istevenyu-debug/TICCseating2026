@@ -164,6 +164,11 @@ describe('現金購票（12-01）', () => {
     const v = (await salesOverview(db))!.detail.vsHome;
     expect([v.ours, v.home, v.diff, v.rest]).toEqual([9000, 6000, 3000, 0]);
     expect(v.items.map((x) => x.amount)).toEqual([3000]);
+    // 12-29：三個金額對帳表——合計＝首頁已到帳、自己收；現金購票沒開發票都有寫原因
+    const m = (await salesOverview(db))!.detail.money;
+    expect([m.total.home, m.total.seat, m.total.inv]).toEqual([v.home, v.ours, 0]);
+    expect(m.rows.filter((x) => x.seat > 0).every((x) => x.notes.some((t) => /不開發票|沒有發票|待開立/.test(t)))).toBe(true);
+    expect(m.rows.find((x) => x.seat === 3000)!.notes.join()).toContain('2 樓以外');
     expect(d.payers[1].rows.map((x) => [x.area, x.price, x.n])).toEqual([['4F', 2000, 2], ['4F', 1500, 1]]);
   });
   it('12-08：刪除現金購票，2 樓連座分組放回；12-08 前刪除的用存檔補回', async () => {

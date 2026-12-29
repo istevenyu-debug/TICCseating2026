@@ -79,6 +79,8 @@ export function SalesCard({ s, act, admin, busy }: { s: SalesOverview | null; ac
         </tbody>
       </table></div>
 
+      <MoneyTable m={s.detail.money} />
+
       <h4 style={{ margin: '12px 0 4px' }}>單價金額報表</h4>
       <div className="tbl" style={{ overflowX: 'auto' }}><table style={{ width: 'auto' }}>
         <thead><tr><th style={{ textAlign: 'left' }}>收款</th><th style={{ textAlign: 'left' }}>區域</th><th style={{ textAlign: 'left' }}>類別</th><th style={r}>單價</th><th style={r}>張數</th><th style={r}>金額 NT$</th></tr></thead>
@@ -226,5 +228,51 @@ function SeatmapUpload({ s, act, busy }: { s: SalesOverview; act: Act; busy: boo
         </details>
       )}
     </div>
+  );
+}
+
+/** 三個金額對帳表（12-29）：入帳（首頁已到帳）／座位（自己收）／發票（正式已開立），一筆一列 */
+function MoneyTable({ m }: { m: SalesOverview['detail']['money'] }) {
+  const [all, setAll] = useState(false);
+  const r = { textAlign: 'right' as const, fontVariantNumeric: 'tabular-nums' as const };
+  const rows = all ? m.rows : m.rows.filter((x) => x.home !== x.seat || x.seat !== x.inv || x.notes.length);
+  const download = async () => {
+    const X = await import('xlsx');
+    const head = ['單號', '買方', '方案', '入帳（首頁已到帳）', '座位（自己收）', '發票（正式已開立）', '說明'];
+    const ws = X.utils.aoa_to_sheet([head, ...m.rows.map((x) => [x.no, x.buyer, x.plan, x.home, x.seat, x.inv, x.notes.join('；')]), [], ['合計', '', '', m.total.home, m.total.seat, m.total.inv, '']]);
+    ws['!cols'] = [{ wch: 12 }, { wch: 12 }, { wch: 16 }, { wch: 14 }, { wch: 14 }, { wch: 14 }, { wch: 60 }];
+    const wb = X.utils.book_new(); X.utils.book_append_sheet(wb, ws, '三個金額對帳');
+    X.writeFile(wb, `三個金額對帳-${new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Taipei' }).slice(0, 16).replace(/[-: ]/g, '')}.xlsx`);
+  };
+  return (
+    <details style={{ marginTop: 12 }}>
+      <summary style={{ cursor: 'pointer' }}><b>三個金額對帳表</b>　入帳 {n(m.total.home)}・座位 {n(m.total.seat)}・發票 {n(m.total.inv)}　<span className={m.diffN ? 'err-text' : 'muted'}>{m.diffN} 筆不一致</span></summary>
+      <p className="small muted" style={{ margin: '4px 0' }}>
+        <b>入帳</b>＝首頁「已到帳金額」（2 樓劃位連結、核帳時的實際入帳）；<b>座位</b>＝銷售總表「自己收」（座位表上每席的訂單金額）；<b>發票</b>＝正式已開立的發票金額。一列＝一張認購單（或沒有認購單的訂單），三欄合計就是你看到的三個數字。
+      </p>
+      <div className="row" style={{ gap: 10, marginBottom: 4 }}>
+        <label className="switch small"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} />全部列出（{m.rows.length} 筆）</label>
+        <button className="btn small" onClick={download}>下載 Excel</button>
+      </div>
+      <div className="tbl" style={{ overflowX: 'auto' }}><table style={{ width: 'auto' }}>
+        <thead><tr><th style={{ textAlign: 'left' }}>單號</th><th style={{ textAlign: 'left' }}>買方</th><th style={r}>入帳</th><th style={r}>座位</th><th style={r}>發票</th><th style={{ textAlign: 'left' }}>說明</th></tr></thead>
+        <tbody>
+          {rows.map((x) => {
+            const bad = x.home !== x.seat || x.seat !== x.inv;
+            return (
+              <tr key={x.key} className="small">
+                <td className="mono">{x.no}</td><td>{x.buyer}<div className="muted">{x.plan}</div></td>
+                <td style={{ ...r, color: bad && x.home !== x.seat ? 'var(--red)' : undefined }}>{n(x.home)}</td>
+                <td style={r}>{n(x.seat)}</td>
+                <td style={{ ...r, color: bad && x.inv !== x.seat ? 'var(--red)' : undefined }}>{n(x.inv)}</td>
+                <td style={{ whiteSpace: 'normal', maxWidth: 360 }}>{x.notes.join('；')}</td>
+              </tr>
+            );
+          })}
+          {!rows.length && <tr><td colSpan={6} className="small muted">三個金額每一筆都一致。</td></tr>}
+          <tr style={{ fontWeight: 800, borderTop: '2px solid var(--line)' }}><td colSpan={2}>合計（全部 {m.rows.length} 筆）</td><td style={r}>{n(m.total.home)}</td><td style={r}>{n(m.total.seat)}</td><td style={r}>{n(m.total.inv)}</td><td /></tr>
+        </tbody>
+      </table></div>
+    </details>
   );
 }

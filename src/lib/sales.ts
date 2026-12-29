@@ -469,7 +469,8 @@ async function breakdown(db: Db, eventId: number,
   });
   const tot = (k: 'paidN' | 'freeN' | 'amount' | 'gear' | 'pending') => byArea.reduce((a, r) => a + r[k], 0);
   const vsHome = await homeRecon(db, eventId, payers[0].amount, seats, info);
-  return { byArea, payers, vsHome, total: { paidN: tot('paidN'), freeN: tot('freeN'), amount: tot('amount'), gear: tot('gear'), pending: tot('pending') } };
+  const money = await moneyRecon(db, eventId, seats, info);
+  return { byArea, payers, vsHome, money, total: { paidN: tot('paidN'), freeN: tot('freeN'), amount: tot('amount'), gear: tot('gear'), pending: tot('pending') } };
 }
 
 /**
@@ -505,4 +506,70 @@ async function homeRecon(db: Db, eventId: number, ours: number,
   if (miss.length) items.push({ why: '2 樓訂單金額和座位表上加總不同（座位換過、取消部分座位…）', amount: miss.reduce((a, o) => a + ((byOrder.get(o.id) ?? 0) - o.amount), 0), list: miss.map((o) => `${o.no} ${o.buyer ?? ''} 訂單 ${o.amount.toLocaleString('en-US')}、座位加總 ${(byOrder.get(o.id) ?? 0).toLocaleString('en-US')}`) });
   const explained = items.reduce((a, x) => a + x.amount, 0);
   return { home, ours, diff: ours - home, items, rest: ours - home - explained };
+}
+
+/**
+ * 三個金額對帳表（12-29 使用者）：一筆一列，三欄並排——
+ *   入帳＝首頁「已到帳金額」（2 樓劃位連結的已付款訂單，用核帳時的實際入帳金額）
+ *   座位＝銷售總表「自己收」（座位表上每席的訂單金額）
+ *   發票＝正式已開立的發票金額
+ * 一列＝一張認購單（含它劃位連結下的訂單）；沒有認購單的已付款訂單自成一列。三欄合計＝三個數字。
+ */
+type MoneyRow = { key: string; no: string; buyer: string; plan: string; home: number; seat: number; inv: number; notes: string[] };
+async function moneyRecon(db: Db, eventId: number,
+  seats: { id: string; cls: SeatClass; orderId: number | null }[],
+  info: Map<string, { vip: boolean; cash: boolean; unit: number }>) {
+  const seatBy = new Map<number, number>();
+  for (const x of seats) {
+    if (!x.orderId || x.cls === 'gear' || x.cls === 'pending' || x.cls === 'unsold') continue;
+    const o = info.get(`${x.orderId}|${x.id}`);
+    if (!o || o.vip || o.unit <= 0) continue;
+    seatBy.set(x.orderId, (seatBy.get(x.orderId) ?? 0) + o.unit);
+  }
+  const os = await db.select({ id: t.orders.id, no: t.orders.orderNo, amount: t.orders.amount, linkId: t.orders.linkId, floor: t.inviteLink.floor, buyer: t.orders.buyerName, vip: t.orders.vip, conf: t.payment.confirmedAmount, combo: t.combo.name })
+    .from(t.orders).innerJoin(t.inviteLink, eq(t.inviteLink.id, t.orders.linkId)).leftJoin(t.payment, eq(t.payment.orderId, t.orders.id)).leftJoin(t.combo, eq(t.combo.id, t.orders.comboId))
+    .where(and(eq(t.orders.eventId, eventId), eq(t.orders.status, 'paid')));
+  const pos = await db.select().from(t.preorder).where(eq(t.preorder.eventId, eventId));
+  const invs = await db.select().from(t.invoice);
+  const invBy = new Map<number, (typeof invs)[number][]>();
+  for (const i of invs) if (i.preorderId) invBy.set(i.preorderId, [...(invBy.get(i.preorderId) ?? []), i]);
+  const n = (v: number) => v.toLocaleString('en-US');
+  const rows: MoneyRow[] = [];
+  const used = new Set<number>();
+  const add = (key: string, no: string, buyer: string, plan: string, ords: typeof os, po: (typeof pos)[number] | null) => {
+    for (const o of ords) used.add(o.id);
+    const home = ords.filter((o) => o.floor === '2M').reduce((a, o) => a + (o.conf ?? o.amount), 0);
+    const seat = ords.reduce((a, o) => a + (seatBy.get(o.id) ?? 0), 0);
+    const iv = po ? invBy.get(po.id) ?? [] : [];
+    const inv = iv.filter((i) => i.status === 'issued' && i.env === 'prod').reduce((a, i) => a + i.amount, 0);
+    if (!home && !seat && !inv && !(po && po.amount > 0 && po.status !== 'cancelled' && (po.paidOkAt || po.status === 'confirmed'))) return;
+    const notes: string[] = [];
+    const ordAmt = ords.reduce((a, o) => a + o.amount, 0);
+    // 入帳 vs 座位
+    const off2 = ords.filter((o) => o.floor !== '2M' && (seatBy.get(o.id) ?? 0) > 0);
+    if (off2.length) notes.push('2 樓以外的現金購票：首頁不算');
+    for (const o of ords) if (o.floor === '2M' && o.conf !== null && o.conf !== o.amount) notes.push(`實際入帳 ${n(o.conf)}，訂單 ${n(o.amount)}（${o.conf < o.amount ? '少' : '多'} ${n(Math.abs(o.amount - o.conf))}）`);
+    if (ords.length && seat !== ordAmt) notes.push(`座位上加總 ${n(seat)}，訂單 ${n(ordAmt)}（座位換過、部分取消或還沒劃完）`);
+    if (po && !ords.length && po.status !== 'cancelled') notes.push(po.paidOkAt || po.status === 'confirmed' ? '已匯款、還沒劃位：首頁和座位都還沒算' : '還沒確認收款');
+    // 發票
+    if (po && po.status !== 'cancelled' && po.amount > 0) {
+      const pend = iv.filter((i) => i.status === 'pending' || i.status === 'failed');
+      const test = iv.filter((i) => i.status === 'issued' && i.env !== 'prod');
+      if (pend.length) notes.push(`發票${pend.some((i) => i.status === 'failed') ? '開立失敗' : '待開立'} ${n(pend.reduce((a, i) => a + i.amount, 0))}`);
+      if (test.length) notes.push(`發票用測試模式開的 ${test.map((i) => i.invoiceNo).join('、')}（不算）`);
+      if (!iv.length) notes.push(po.source === 'cash' ? '現金購票選「不開發票」' : '沒有發票');
+      else if (!pend.length && !test.length && !inv) notes.push('發票已作廢、沒有重開');
+      if (inv && inv !== po.amount) notes.push(`發票 ${n(inv)}，認購單 ${n(po.amount)}`);
+    } else if (po && po.status === 'cancelled' && inv) notes.push('認購單已取消，但發票還沒作廢');
+    if (!po && ords.some((o) => !o.vip && o.amount > 0)) notes.push('沒有認購單（沒有發票）');
+    rows.push({ key, no, buyer, plan, home, seat, inv, notes });
+  };
+  for (const po of pos) {
+    const ords = po.linkId ? os.filter((o) => o.linkId === po.linkId) : [];
+    add(`p${po.id}`, po.no, po.name, (po.items ?? []).map((i) => i.name ?? '').filter(Boolean).join('、') || ords.map((o) => o.combo ?? '').join('、'), ords, po);
+  }
+  for (const o of os) if (!used.has(o.id) && !o.vip) add(`o${o.id}`, o.no ?? '', o.buyer ?? '', o.combo ?? '', [o], null);
+  const sum = (k: 'home' | 'seat' | 'inv') => rows.reduce((a, r) => a + r[k], 0);
+  const diff = rows.filter((r) => r.home !== r.seat || r.seat !== r.inv || r.notes.length);
+  return { rows: rows.sort((a, b) => a.no.localeCompare(b.no)), diffN: diff.length, total: { home: sum('home'), seat: sum('seat'), inv: sum('inv') } };
 }
