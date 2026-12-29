@@ -10,6 +10,7 @@ import type { AdminState } from '@/lib/admin';
 import { inkFor } from '@/lib/color';
 import { comboDesc, comboQty } from '@/lib/pricing';
 import { phoneProblem } from '@/lib/validation';
+import InvoiceSummary from './InvoiceSummary';
 import { APP_VERSION } from '@/lib/version';
 import { bundleIndex } from '@/lib/bundle';
 import { parseRemits, pasteToGrid, reconcile } from '@/lib/reconcile';
@@ -134,7 +135,8 @@ export default function AdminApp() {
   const [openId, setOpenId] = useState<number | null>(null);
 
   const load = useCallback(async () => {
-    const r = await fetch('/api/admin/state', { cache: 'no-store' }).then((x) => x.json()).catch(() => null);
+    const asFin = typeof location !== 'undefined' && new URLSearchParams(location.search).get('as') === 'finance';
+    const r = await fetch(asFin ? '/api/admin/state?as=finance' : '/api/admin/state', { cache: 'no-store' }).then((x) => x.json()).catch(() => null);
     if (!r) { setMsg({ kind: 'err', text: '網路連線異常，請稍後再試。' }); return; }
     if (!r.ok) { if (r.code === 'UNAUTHORIZED') location.reload(); else if (r.code === 'NO_EVENT') setEmpty(true); else setMsg({ kind: 'err', text: r.message }); return; }
     setEmpty(false);
@@ -170,7 +172,10 @@ export default function AdminApp() {
   const confirm2 = (key: string, fn: () => void) => { if (sure === key) fn(); else setSure(key); };
 
   if (fin) {
-    const fctx = { st: { einvoice: fin.einvoice, invoices: fin.invoices } as unknown as State, act, busy, sure, confirm2, go, setMsg, zoneById: {}, usageById: {}, now: Date.now(), filter, setFilter, openId, setOpenId, openOrder: () => undefined } as Ctx;
+    // 預覽（系統管理員看會計畫面）：所有操作都擋下，只能看
+    const pact = async () => { setMsg({ kind: 'warn', text: '這是預覽（系統管理員看會計畫面），不能操作。要操作請回後台。' }); return null; };
+    const fact = fin.preview ? pact : act;
+    const fctx = { st: { einvoice: fin.einvoice, invoices: fin.invoices } as unknown as State, act: fact, busy, sure, confirm2, go, setMsg, zoneById: {}, usageById: {}, now: Date.now(), filter, setFilter, openId, setOpenId, openOrder: () => undefined } as Ctx;
     return <AdminCtx.Provider value={fctx}><FinanceApp fin={fin} msg={msg} setMsg={setMsg} /></AdminCtx.Provider>;
   }
 
@@ -191,7 +196,7 @@ export default function AdminApp() {
       <header className="top">
         <div>
           <h1>大會堂劃位後台</h1>
-          <div className="small muted">{st.event.name}・{tw(st.event.showAt)}・{st.user.displayName}・<span title="系統版本">{APP_VERSION}</span></div>
+          <div className="small muted">{st.event.name}・{tw(st.event.showAt)}・{st.user.displayName}・<span title={APP_VERSION}>{APP_VERSION.split(" ")[0]}</span></div>
         </div>
         <div className="row">
           <a className="btn" href="/" target="_blank" rel="noreferrer">網站首頁</a>
@@ -2765,7 +2770,7 @@ function InvoiceRow({ x, on, toggle }: { x: Inv; on: boolean; toggle: () => void
   );
 }
 
-type FinState = { finance: true; user: { username: string; displayName: string; role: string }; event: { name: string; showAt: string }; einvoice: { enabled: boolean; mode: 'mock' | 'test' | 'prod'; timing: string; taxType: string }; combos: string[]; invoices: Inv[]; plans: import('@/lib/sales').SalesOverview['twoM']['plans']; at: string; buyerCheck: BuyerCheckData; preorders: Pre[]; others: { id: number; no: string; amount: number; last5: string; paidAmount: number; paidOk: boolean; status: string; waitlist: boolean }[]; bank: Bank[] };
+type FinState = { finance: true; preview?: boolean; user: { username: string; displayName: string; role: string }; event: { name: string; showAt: string }; einvoice: { enabled: boolean; mode: 'mock' | 'test' | 'prod'; timing: string; taxType: string }; combos: string[]; invoices: Inv[]; plans: import('@/lib/sales').SalesOverview['twoM']['plans']; at: string; buyerCheck: BuyerCheckData; preorders: Pre[]; others: { id: number; no: string; amount: number; last5: string; paidAmount: number; paidOk: boolean; status: string; waitlist: boolean }[]; bank: Bank[] };
 
 /** 會計帳號登入後的畫面：只有可開方案的發票（開立、改買方、作廢、看發票） */
 function FinanceApp({ fin, msg, setMsg }: { fin: FinState; msg: { kind: 'ok' | 'err' | 'warn'; text: string } | null; setMsg: (m: { kind: 'ok' | 'err' | 'warn'; text: string } | null) => void }) {
@@ -2792,10 +2797,12 @@ function FinanceApp({ fin, msg, setMsg }: { fin: FinState; msg: { kind: 'ok' | '
       <header className="top">
         <div>
           <h1>電子發票（會計）</h1>
-          <div className="small muted">{fin.event.name}・{fin.user.displayName}・<span title="系統版本">{APP_VERSION}</span></div>
+          <div className="small muted">{fin.event.name}・{fin.user.displayName}・<span title={APP_VERSION}>{APP_VERSION.split(" ")[0]}</span></div>
         </div>
-        <div className="row"><MyPassword /><button className="btn" onClick={async () => { await fetch('/api/admin/logout', { method: 'POST' }); location.reload(); }}>登出</button></div>
+        {fin.preview ? <div className="row"><a className="btn" href="/admin#einv">回後台</a></div>
+          : <div className="row"><MyPassword /><button className="btn" onClick={async () => { await fetch('/api/admin/logout', { method: 'POST' }); location.reload(); }}>登出</button></div>}
       </header>
+      {fin.preview && <div className="note warn" style={{ marginBottom: 8 }}><b>預覽：這是會計帳號看到的畫面</b>（只能看，按鈕都不會動作）。會計只看得到「十、電子發票」右側勾選的方案：{fin.combos.join('、') || '（無）'}。</div>}
       <FinanceStatus fin={fin} />
       <nav className="tabs">
         <button className={view === 'inv' ? 'on' : ''} onClick={() => setView('inv')}>電子發票{todo.length ? <span className="badge">{todo.length}</span> : null}</button>
@@ -2819,6 +2826,7 @@ function FinanceApp({ fin, msg, setMsg }: { fin: FinState; msg: { kind: 'ok' | '
           <p className="small muted" style={{ margin: '0 0 8px' }}>
             可處理的方案：<b>{fin.combos.join('、') || '（系統管理員尚未開放）'}</b>。一筆訂單開一張，<b>發票日期是開立當天</b>。紅底＝電腦核對有異常，請確認後再開。
           </p>
+          <InvoiceSummary invs={all} title="發票清單（會計）" note={`只含會計負責的方案：${fin.combos.join('、') || '（無）'}`} />
           {filter === 'todo' && todo.length > 0 && (
             <div className="row" style={{ marginBottom: 8 }}>
               <button className="btn small" onClick={() => setSel(new Set(todo.filter((x) => !x.checks.length).map((x) => x.id)))}>選取全部無異常的（{todo.filter((x) => !x.checks.length).length}）</button>
@@ -3126,6 +3134,8 @@ function Invoices() {
             </select>
           </h2>
           <p className="small muted" style={{ margin: '0 0 8px' }}>一筆訂單（收款）開一張。確認收訖時建立，電腦先核對金額與發票對象；有異常的紅底標出，人工確認後才能開。<b>發票日期是開立當天</b>，建議每天收工前把當天收訖的開完。</p>
+          <InvoiceSummary invs={st.invoices} title="發票清單（全部）" />
+          {st.user.role === 'admin' && <div className="small" style={{ margin: '-4px 0 8px' }}><a href="/admin?as=finance" target="_blank" rel="noopener">看會計畫面（只能看）↗</a></div>}
           {c.enabled && missing > 0 && (
             <div className="note warn" style={{ marginBottom: 8 }}>有 {missing} 筆已匯款（或已發連結）的訂單還沒有發票。
               <button className="btn small" style={{ marginLeft: 8 }} disabled={busy} onClick={() => act({ action: 'invoice.backfill' }, '已建立待開發票')}>建立待開發票</button></div>
