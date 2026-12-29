@@ -3034,6 +3034,66 @@ function AccountsCard() {
   );
 }
 
+/**
+ * 批次補寄發票通知（12-29）：一次補寄多張已開立發票的「開立通知」（綠界 InvoiceNotify）。
+ * 寄給各自的買方 Email，或全部寄到同一個 Email（例如核帳人員）。一定要按兩次；逐張送、顯示進度。
+ */
+function BulkNotify({ invs, mode }: { invs: Inv[]; mode: string }) {
+  const { act, busy, sure, confirm2, setMsg } = useAdmin();
+  const [open, setOpen] = useState(false);
+  const [to, setTo] = useState<'buyer' | 'one'>('buyer');
+  const [one, setOne] = useState(() => { try { return localStorage.getItem('bulkNotifyTo') ?? ''; } catch { return ''; } });
+  const [only, setOnly] = useState(false);
+  const [run, setRun] = useState<{ done: number; total: number; bad: string[] } | null>(null);
+  const okMail = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e.trim());
+  const pool = invs.filter((x) => x.status === 'issued' && x.env === mode && (!only || x.mail?.needs));
+  const list = pool.map((x) => ({ x, mail: to === 'one' ? one.trim() : x.email.trim() })).filter((v) => okMail(v.mail));
+  const noMail = to === 'buyer' ? pool.filter((x) => !okMail(x.email)) : [];
+  const other = invs.filter((x) => x.status === 'issued' && x.env !== mode).length;
+  const go = async () => {
+    if (to === 'one') { try { localStorage.setItem('bulkNotifyTo', one.trim()); } catch { /* 略過 */ } }
+    const bad: string[] = [];
+    setRun({ done: 0, total: list.length, bad });
+    for (let i = 0; i < list.length; i++) {
+      const { x, mail } = list[i];
+      try {
+        const r = await fetch('/api/admin/action', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'invoice.notify', id: x.id, email: mail }) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok || j.ok === false) bad.push(`${x.invoiceNo} ${x.name}：${j.message ?? j.error ?? `HTTP ${r.status}`}`);
+      } catch (e) { bad.push(`${x.invoiceNo} ${x.name}：${String((e as Error).message ?? e)}`); }
+      setRun({ done: i + 1, total: list.length, bad: [...bad] });
+    }
+    await act({ action: 'cash.list' }); // 只為了重新載入發票清單（補寄紀錄）
+    setMsg({ kind: bad.length ? 'warn' : 'ok', text: `補寄完成：${list.length - bad.length} 張成功${bad.length ? `、${bad.length} 張失敗（見下方）` : ''}${mode === 'prod' ? '' : '（不是正式模式，沒有真的寄）'}` });
+  };
+  return (
+    <div className="note" style={{ marginBottom: 8 }}>
+      {!open ? <button className="btn small" onClick={() => setOpen(true)}>批次補寄發票通知…</button> : <>
+        <b>批次補寄發票通知</b>（綠界寄「發票開立通知」，發票不會重開）
+        <div className="row" style={{ marginTop: 6, flexWrap: 'wrap', gap: 10 }}>
+          <label className="switch small"><input type="radio" checked={to === 'buyer'} onChange={() => setTo('buyer')} />寄給各自的買方 Email</label>
+          <label className="switch small"><input type="radio" checked={to === 'one'} onChange={() => setTo('one')} />全部寄到同一個 Email（例如核帳人員）</label>
+          {to === 'one' && <input type="email" value={one} placeholder="收件 Email" style={{ maxWidth: 240 }} onChange={(e) => setOne(e.target.value)} />}
+        </div>
+        <label className="switch small" style={{ marginTop: 6 }}><input type="checkbox" checked={only} onChange={(e) => setOnly(e.target.checked)} />只寄「可能沒寄到通知信」的（{invs.filter((x) => x.status === 'issued' && x.env === mode && x.mail?.needs).length} 張）</label>
+        <div className="small" style={{ marginTop: 6 }}>
+          會寄 <b>{list.length}</b> 張{to === 'one' && okMail(one) ? `，全部寄到 ${one.trim()}` : ''}。
+          {noMail.length > 0 && <span className="err-text">　{noMail.length} 張買方沒有 Email，不會寄：{noMail.map((x) => `${x.invoiceNo} ${x.name}`).join('、')}</span>}
+          {other > 0 && <span className="muted">　另有 {other} 張是別的模式（測試／模擬）開的，不寄。</span>}
+          {mode !== 'prod' && <div className="err-text">目前不是正式模式，綠界不會真的寄。</div>}
+        </div>
+        <div className="row" style={{ marginTop: 6 }}>
+          <button className="btn small pri" disabled={busy || !!(run && run.done < run.total) || !list.length || (to === 'one' && !okMail(one))}
+            onClick={() => confirm2('bulk-notify', go)}>{sure === 'bulk-notify' ? `再按一次：寄出 ${list.length} 封` : `補寄 ${list.length} 張`}</button>
+          <button className="btn small" onClick={() => { setOpen(false); setRun(null); }}>收起</button>
+        </div>
+        {run && <div className="small" style={{ marginTop: 6 }}>進度 {run.done}／{run.total}{run.done < run.total ? '…請不要關閉這一頁' : ''}
+          {run.bad.length > 0 && <div className="err-text">{run.bad.map((b, i) => <div key={i}>✗ {b}</div>)}</div>}</div>}
+      </>}
+    </div>
+  );
+}
+
 function Invoices() {
   const { st, act, busy, setMsg, sure, confirm2 } = useAdmin();
   const [filter, setFilter] = useState<'todo' | 'issued' | 'nomail' | 'void' | 'all'>('todo');
@@ -3070,6 +3130,7 @@ function Invoices() {
             <div className="note warn" style={{ marginBottom: 8 }}>有 {missing} 筆已匯款（或已發連結）的訂單還沒有發票。
               <button className="btn small" style={{ marginLeft: 8 }} disabled={busy} onClick={() => act({ action: 'invoice.backfill' }, '已建立待開發票')}>建立待開發票</button></div>
           )}
+          {(filter === 'issued' || filter === 'nomail') && <BulkNotify invs={st.invoices} mode={c.mode} />}
           {filter === 'todo' && todo.length > 0 && (
             <div className="row" style={{ marginBottom: 8 }}>
               <button className="btn small" onClick={() => setSel(new Set(todo.filter((x) => !x.checks.length).map((x) => x.id)))}>選取全部無異常的（{todo.filter((x) => !x.checks.length).length}）</button>

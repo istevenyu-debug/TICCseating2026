@@ -475,7 +475,7 @@ async function mailStatus(db: Db, invs: (typeof t.invoice.$inferSelect)[], pos: 
     const problem = inv.env !== 'prod' ? `${inv.env === 'mock' ? '模擬' : '測試'}發票：綠界不會寄通知信`
       : !to ? '開立時沒有 Email：綠界沒有寄通知信'
       : cur && cur !== to.trim().toLowerCase() ? `開立後改過 Email：通知信寄到舊的 ${to}` : '';
-    out.set(inv.id, { to: to ?? '', problem, notified, needs: inv.env === 'prod' && !!problem && !notified.length });
+    out.set(inv.id, { to: to ?? '', problem, notified, needs: inv.env === 'prod' && !!problem && !notified.some((n) => n.to.trim().toLowerCase() === cur) }); // 補寄到別的信箱（例如核帳人員）不算買方收到
   }
   return out;
 }
